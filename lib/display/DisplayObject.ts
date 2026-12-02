@@ -305,7 +305,7 @@ export class DisplayObject extends EventDispatcher implements IDisplayObjectAdap
 
 	public get node(): ContainerNode {
 		if (!this._node)
-			this._node = AVMStage.instance().root.getNode(this._adaptee);
+			this._node = AVMStage.instance().partition.getNode(this._adaptee);
 
 		return this._node;
 	}
@@ -1452,7 +1452,7 @@ export class DisplayObject extends EventDispatcher implements IDisplayObjectAdap
 			targetCoordinateSpace = this;
 
 		return PickGroup.getPool(AVMStage.instance().view).getBoundsPicker(this.node)
-			.getBoxBounds(AVMStage.instance().root.getNode(targetCoordinateSpace.adaptee), strokeFlag, true);
+			.getBoxBounds(AVMStage.instance().partition.getNode(targetCoordinateSpace.adaptee), strokeFlag, true);
 	}
 
 	/**
