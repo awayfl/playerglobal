@@ -129,7 +129,7 @@ export class DisplayObjectContainer extends InteractiveObject {
 				obj.children[childname].object = oneChild.adapter;
 				obj.children[childname].text = (<AwayTextField>oneChild).text;
 				obj.children[childname].rectangle = 'x:' + oneChild.x + ', y:' + oneChild.y;
-				const node: ContainerNode = AVMStage.instance().partition.getNode(oneChild);
+				const node: ContainerNode = AVMStage.instance().getNode(oneChild);
 				const box: Box = PickGroup.getPool(AVMStage.instance().view)
 					.getBoundsPicker(node).getBoxBounds(node);
 				obj.children[childname].width = (box == null) ? 0 : box.width;
@@ -470,7 +470,7 @@ export class DisplayObjectContainer extends InteractiveObject {
 	 */
 	public getObjectsUnderPoint(point: Point): DisplayObject[] {
 
-		const raycastPicker = PickGroup.getPool(AVMStage.instance().view).getRaycastPicker(AVMStage.instance().partition.getNode(this.adaptee));
+		const raycastPicker = PickGroup.getPool(AVMStage.instance().view).getRaycastPicker(AVMStage.instance().getNode(this.adaptee));
 
 		const awayChildren: IContainer[] =
 			raycastPicker.getObjectsUnderPoint(
