@@ -115,9 +115,8 @@ export class Graphics extends ASObject implements IAssetAdapter {
 	 */
 	private _detachSharedGraphics(): void {
 		const current = this._adaptee;
-		// An owned graphics can still pick up shared shapes and a
-		// sourceGraphics fallback through copyFrom(), so detach it again then.
-		if (!current || (this._ownsAdaptee && !current.sourceGraphics))
+		
+		if (!current)
 			return;
 
 		let owners = 0;
@@ -127,31 +126,23 @@ export class Graphics extends ASObject implements IAssetAdapter {
 		const awayOwner: any = owner ? owner.adaptee : null;
 
 		if (!awayOwner) {
-			// Orphaned wrapper: never clear an AwayGraphics that something
-			// else still displays or that shares shapes with a copy source,
-			// otherwise clear in place.
-			if (owners > 0 || current.sourceGraphics)
+			if (owners > 0 || current.sourceGraphics) {
 				this._takePrivateAdaptee(new AwayGraphics());
-			return;
+			}
+				return;
 		}
 
-		// MovieClip graphics are per instance (copyTo clones are caught by
-		// sourceGraphics). An AwayJS Sprite owner may be a timeline shape holding
-		// the symbol's shared AwayGraphics even with a single owner, so it is
-		// detached once on its first clear(). Script-created Shape/Sprite also
-		// use an AwayJS Sprite adaptee, so they pay one extra AwayGraphics here.
-		const shared = owners > 1
-			|| !!current.sourceGraphics
-			|| !awayOwner.isAsset(AwayMovieClip);
+		if (this._ownsAdaptee && owners === 1 && !current.sourceGraphics)
+			return;
+
+		const shared = owners > 1 || !!current.sourceGraphics || !awayOwner.isAsset(AwayMovieClip);
 
 		if (!shared)
 			return;
 
 		const fresh = new AwayGraphics();
-		// The owner's graphics setter calls updateGraphics() on the AS3 owner,
-		// which retargets this same wrapper to the fresh graphics.
 		awayOwner.graphics = fresh;
-		this._takePrivateAdaptee(fresh);
+		this._takePrivateAdaptee(fresh);		
 	}
 
 	private _takePrivateAdaptee(fresh: AwayGraphics): void {

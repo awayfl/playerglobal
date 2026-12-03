@@ -12,7 +12,7 @@ import {
 import { DisplayObject } from './DisplayObject';
 import { InteractiveObject } from './InteractiveObject';
 import { Event } from '../events/Event';
-import { IContainer, PickGroup } from '@awayjs/view';
+import { IContainer } from '@awayjs/view';
 import { constructClassFromSymbol, Errors, OrphanManager } from '@awayfl/avm2';
 import { Point } from '../geom/Point';
 import { SecurityDomain } from '../SecurityDomain';
@@ -129,8 +129,9 @@ export class DisplayObjectContainer extends InteractiveObject {
 				obj.children[childname].object = oneChild.adapter;
 				obj.children[childname].text = (<AwayTextField>oneChild).text;
 				obj.children[childname].rectangle = 'x:' + oneChild.x + ', y:' + oneChild.y;
-				const box: Box = PickGroup.getInstance()
-					.getBoundsPicker(AVMStage.instance().view.getNode(oneChild)).getBoxBounds(AVMStage.instance().view.getNode(oneChild));
+				const avmStage = AVMStage.instance();
+				const node = avmStage.root.getNode(oneChild);
+				const box: Box = avmStage.pickGroup.getBoundsPicker(node).getBoxBounds(node);
 				obj.children[childname].width = (box == null) ? 0 : box.width;
 				obj.children[childname].height = (box == null) ? 0 : box.height;
 			}
@@ -469,7 +470,7 @@ export class DisplayObjectContainer extends InteractiveObject {
 	 */
 	public getObjectsUnderPoint(point: Point): DisplayObject[] {
 
-		const raycastPicker = PickGroup.getInstance().getRaycastPicker(AVMStage.instance().view.getNode(this.adaptee));
+		const raycastPicker = AVMStage.instance().pickGroup.getRaycastPicker(this.node);
 
 		const awayChildren: IContainer[] =
 			raycastPicker.getObjectsUnderPoint(

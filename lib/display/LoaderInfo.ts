@@ -10,7 +10,6 @@ import { DisplayObject } from './DisplayObject';
 import { ByteArray } from '../utils/ByteArray';
 import { DisplayObject as AwayDisplayObject } from '@awayjs/scene';
 import { SecurityDomain } from '../SecurityDomain';
-import { PickGroup } from '@awayjs/view';
 import { AVMStage } from '@awayfl/swf-loader';
 import { UncaughtErrorEvents } from '../events/UncaughtErrorEvents';
 
@@ -438,8 +437,9 @@ export class LoaderInfo extends EventDispatcher {
 	 *               requested information.
 	 */
 	public get height(): number {
-		const node = AVMStage.instance().view.getNode(this._container);
-		const box: Box = PickGroup.getInstance().getBoundsPicker(node).getBoxBounds(node);
+		const avmStage = AVMStage.instance();
+		const node = avmStage.root.getNode(this._container);
+		const box: Box = avmStage.pickGroup.getBoundsPicker(node).getBoxBounds(node);
 
 		return (box == null) ? 0 : box.height;
 
@@ -678,8 +678,9 @@ export class LoaderInfo extends EventDispatcher {
 	 *               requested information.
 	 */
 	public get width(): number {
-		const node = AVMStage.instance().view.getNode(this._container);
-		const box: Box = PickGroup.getInstance().getBoundsPicker(node).getBoxBounds(node);
+		const avmStage = AVMStage.instance();
+		const node = avmStage.root.getNode(this._container);
+		const box: Box = avmStage.pickGroup.getBoundsPicker(node).getBoxBounds(node);
 
 		return (box == null) ? 0 : box.width;
 	}

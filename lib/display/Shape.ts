@@ -83,7 +83,7 @@ export class Shape extends DisplayObject {
 		this.adaptee.copyTo(adaptee);
 		clone.adaptee = adaptee;
 		clone._stage = this.activeStage;
-		clone.adaptee.graphics = this.graphics;
+		clone.adaptee.graphics = (<AwaySprite>this.adaptee).graphics;
 		return clone;
 	}
 }

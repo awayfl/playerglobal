@@ -8,7 +8,7 @@ import { DisplayObject as AwayDisplayObject,
 import { LoaderInfo } from './LoaderInfo';
 import { DisplayObjectContainer } from './DisplayObjectContainer';
 import { Stage } from './Stage';
-import { PickGroup, BoundsPicker, ContainerNode } from '@awayjs/view';
+import { BoundsPicker, ContainerNode } from '@awayjs/view';
 import { constructClassFromSymbol, AXClass, ASArray } from '@awayfl/avm2';
 import { Transform } from '../geom/Transform';
 import { Rectangle } from '../geom/Rectangle';
@@ -305,7 +305,7 @@ export class DisplayObject extends EventDispatcher implements IDisplayObjectAdap
 
 	public get node(): ContainerNode {
 		if (!this._node)
-			this._node = AVMStage.instance().view.getNode(this._adaptee);
+			this._node = AVMStage.instance().root.getNode(this._adaptee);
 
 		return this._node;
 	}
@@ -767,7 +767,7 @@ export class DisplayObject extends EventDispatcher implements IDisplayObjectAdap
 			return;
 		}
 
-		PickGroup.getInstance().getBoundsPicker(this.node).height = value;
+		AVMStage.instance().pickGroup.getBoundsPicker(this.node).height = value;
 
 	}
 
@@ -1309,7 +1309,7 @@ export class DisplayObject extends EventDispatcher implements IDisplayObjectAdap
 			return;
 		}
 
-		PickGroup.getInstance().getBoundsPicker(this.node).width = value;
+		AVMStage.instance().pickGroup.getBoundsPicker(this.node).width = value;
 
 	}
 
@@ -1451,8 +1451,9 @@ export class DisplayObject extends EventDispatcher implements IDisplayObjectAdap
 		if	(!targetCoordinateSpace)
 			targetCoordinateSpace = this;
 
-		return PickGroup.getInstance().getBoundsPicker(this.node)
-			.getBoxBounds(AVMStage.instance().view.getNode(targetCoordinateSpace.adaptee), strokeFlag, true);
+		const avmStage = AVMStage.instance();
+		return avmStage.pickGroup.getBoundsPicker(this.node)
+		.getBoxBounds(avmStage.root.getNode(targetCoordinateSpace.adaptee), strokeFlag, true);
 	}
 
 	/**
@@ -1527,11 +1528,9 @@ export class DisplayObject extends EventDispatcher implements IDisplayObjectAdap
 	 * @return	true if the bounding boxes of the displayobjects intersect; false if not.
 	 */
 	public hitTestObject(obj: DisplayObject): boolean {
-
-		return PickGroup.getInstance()
-			.getBoundsPicker(this.node)
-			.hitTestObject(PickGroup.getInstance().getBoundsPicker(obj.node));
-
+		const pickPool = AVMStage.instance().pickGroup;
+		return pickPool.getBoundsPicker(this.node)
+			.hitTestObject(pickPool.getBoundsPicker(obj.node));
 	}
 
 	/**
@@ -1548,7 +1547,7 @@ export class DisplayObject extends EventDispatcher implements IDisplayObjectAdap
 	 *   false otherwise.
 	 */
 	public hitTestPoint(x: number, y: number, shapeFlag: boolean = false): boolean {
-		return PickGroup.getInstance()
+		return AVMStage.instance().pickGroup
 			.getBoundsPicker(this.node)
 			.hitTestPoint(x, y, shapeFlag);
 	}
