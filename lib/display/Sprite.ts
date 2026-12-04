@@ -84,6 +84,8 @@ export class Sprite extends DisplayObjectContainer {
 
 	protected createAdaptee(): AwayDisplayObject {
 		const newAdaptee = AwaySprite.getNewSprite();
+		// Script-created Sprites do not inherit an ancestor scale9 grid.
+		newAdaptee.inheritScale9 = false;
 
 		//console.log("createAdaptee AwaySprite");
 		newAdaptee.reset();
