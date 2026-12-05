@@ -745,7 +745,8 @@ export class DisplayObject extends EventDispatcher implements IDisplayObjectAdap
 			return (<TextField> this.adaptee).height;
 		}
 
-		const box: Box = this.getBoundsInternal(this.parent || <any> this._stage);
+		// include rendered stroke thickness
+		const box: Box = this.getBoundsInternal(this.parent || <any> this._stage, true);
 
 		return (box == null) ? 0 : Math.round(box.height * 20) / 20;
 	}
@@ -1285,7 +1286,8 @@ export class DisplayObject extends EventDispatcher implements IDisplayObjectAdap
 			return (<TextField> this.adaptee).width;
 		}
 
-		const box: Box = this.getBoundsInternal(this.parent || <any> this._stage);
+		// include rendered stroke thickness
+		const box: Box = this.getBoundsInternal(this.parent || <any> this._stage, true);
 
 		return (box == null) ? 0 : Math.round(box.width * 20) / 20;
 
