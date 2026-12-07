@@ -745,7 +745,8 @@ export class DisplayObject extends EventDispatcher implements IDisplayObjectAdap
 			return (<TextField> this.adaptee).height;
 		}
 
-		const box: Box = this.getBoundsInternal(this.parent || <any> this._stage);
+		// include rendered stroke thickness
+		const box: Box = this.getBoundsInternal(this.parent || <any> this._stage, true);
 
 		return (box == null) ? 0 : Math.round(box.height * 20) / 20;
 	}
@@ -1285,7 +1286,8 @@ export class DisplayObject extends EventDispatcher implements IDisplayObjectAdap
 			return (<TextField> this.adaptee).width;
 		}
 
-		const box: Box = this.getBoundsInternal(this.parent || <any> this._stage);
+		// include rendered stroke thickness
+		const box: Box = this.getBoundsInternal(this.parent || <any> this._stage, true);
 
 		return (box == null) ? 0 : Math.round(box.width * 20) / 20;
 
@@ -1433,6 +1435,7 @@ export class DisplayObject extends EventDispatcher implements IDisplayObjectAdap
 	 */
 	public getBounds(targetCoordinateSpace: DisplayObject): Rectangle {
 
+		// strokeFlag true: include the rendered stroke thickness.
 		const box = this.getBoundsInternal(targetCoordinateSpace, true);
 		const Rectangle = (<SecurityDomain> this.sec).flash.geom.Rectangle;
 
@@ -1444,7 +1447,10 @@ export class DisplayObject extends EventDispatcher implements IDisplayObjectAdap
 	}
 
 	/**
-	 * Internal method that return Box instance of bounds of DisplayObject
+	 * Internal method that return Box instance of bounds of DisplayObject.
+	 * strokeFlag false does not drop strokes: stroke paths are measured at
+	 * zero thickness for every LineScaleMode (getRect). strokeFlag true adds
+	 * the rendered stroke thickness (getBounds).
 	 */
 	protected getBoundsInternal(targetCoordinateSpace: DisplayObject = null, strokeFlag: boolean = false): Box | null {
 
@@ -1469,6 +1475,7 @@ export class DisplayObject extends EventDispatcher implements IDisplayObjectAdap
 	 *   the targetCoordinateSpace any's coordinate system.
 	 */
 	public getRect(targetCoordinateSpace: DisplayObject): Rectangle {
+		// strokeFlag false (default): stroke paths at zero thickness.
 		const box = this.getBoundsInternal(targetCoordinateSpace);
 		const Rectangle = (<SecurityDomain> this.sec).flash.geom.Rectangle;
 

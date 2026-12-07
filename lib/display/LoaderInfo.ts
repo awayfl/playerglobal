@@ -439,7 +439,8 @@ export class LoaderInfo extends EventDispatcher {
 	 */
 	public get height(): number {
 		const node = AVMStage.instance().getNode(this._container);
-		const box: Box = PickGroup.getPool(AVMStage.instance().view).getBoundsPicker(node).getBoxBounds(node);
+		// include rendered stroke thickness
+		const box: Box = PickGroup.getPool(AVMStage.instance().view).getBoundsPicker(node).getBoxBounds(node, true);
 
 		return (box == null) ? 0 : box.height;
 
@@ -679,7 +680,8 @@ export class LoaderInfo extends EventDispatcher {
 	 */
 	public get width(): number {
 		const node = AVMStage.instance().getNode(this._container);
-		const box: Box = PickGroup.getPool(AVMStage.instance().view).getBoundsPicker(node).getBoxBounds(node);
+		// include rendered stroke thickness
+		const box: Box = PickGroup.getPool(AVMStage.instance().view).getBoundsPicker(node).getBoxBounds(node, true);
 
 		return (box == null) ? 0 : box.width;
 	}

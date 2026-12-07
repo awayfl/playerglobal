@@ -23,6 +23,9 @@ import { Matrix } from '../geom/Matrix';
 import { DisplayObject } from './DisplayObject';
 import { DisplayObjectContainer } from './DisplayObjectContainer';
 import { GraphicsStroke } from './GraphicsStroke';
+import { LineScaleMode } from '@awayjs/renderer';
+import { CapsStyle } from './CapsStyle';
+import { JointStyle } from './JointStyle';
 import { Sprite } from './Sprite';
 import { IGraphicsData } from './IGraphicsData';
 
@@ -198,11 +201,37 @@ export class Graphics extends ASObject implements IAssetAdapter {
 	//      release || notImplemented("public flash.display.Graphics::beginShaderFill"); return;
 	//    }
 
+	// AS3 passes LineScaleMode, caps and joints as strings. Map them to the
+	// AwayJS enums here, so only the enums reach AwayJS Graphics. A missing
+	// caps or joints value is ROUND.
+	private static _lineScaleModes: Record<string, LineScaleMode> = {
+		'normal': LineScaleMode.NORMAL,
+		'none': LineScaleMode.NONE,
+		'horizontal': LineScaleMode.HORIZONTAL,
+		'vertical': LineScaleMode.VERTICAL
+	};
+
+	private static _capsStyles: Record<string, number> = {
+		'none': CapsStyle.NONE,
+		'round': CapsStyle.ROUND,
+		'square': CapsStyle.SQUARE
+	};
+
+	private static _jointStyles: Record<string, number> = {
+		'miter': JointStyle.MITER,
+		'round': JointStyle.ROUND,
+		'bevel': JointStyle.BEVEL
+	};
+
 	public lineStyle(thickness: number, color: number /*uint*/ = 0, alpha: number = 1,
 		pixelHinting: boolean = false, scaleMode: string = 'normal', caps: string = null,
 		joints: string = null, miterLimit: number = 3): void {
 		this.adaptee.lineStyle(
-			thickness, color, alpha, pixelHinting, <any>scaleMode, <any>caps, <any>joints, miterLimit);
+			thickness, color, alpha, pixelHinting,
+			Graphics._lineScaleModes[scaleMode] ?? LineScaleMode.NORMAL,
+			caps == null ? CapsStyle.ROUND : (Graphics._capsStyles[caps] ?? CapsStyle.ROUND),
+			joints == null ? JointStyle.ROUND : (Graphics._jointStyles[joints] ?? JointStyle.ROUND),
+			miterLimit);
 	}
 
 	public lineGradientStyle(type: string, colors: ASArray, alphas: ASArray, ratios: ASArray,
