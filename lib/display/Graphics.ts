@@ -23,6 +23,7 @@ import { Matrix } from '../geom/Matrix';
 import { DisplayObject } from './DisplayObject';
 import { DisplayObjectContainer } from './DisplayObjectContainer';
 import { GraphicsStroke } from './GraphicsStroke';
+import { LineScaleMode } from '@awayjs/renderer';
 import { Sprite } from './Sprite';
 import { IGraphicsData } from './IGraphicsData';
 
@@ -198,11 +199,23 @@ export class Graphics extends ASObject implements IAssetAdapter {
 	//      release || notImplemented("public flash.display.Graphics::beginShaderFill"); return;
 	//    }
 
+	// Flash passes LineScaleMode as the strings "normal", "none", "horizontal"
+	// and "vertical". Map them to the AwayJS LineScaleMode here, so only the
+	// enum reaches the AwayJS Graphics.
+	private static _lineScaleModes: Record<string, LineScaleMode> = {
+		'normal': LineScaleMode.NORMAL,
+		'none': LineScaleMode.NONE,
+		'horizontal': LineScaleMode.HORIZONTAL,
+		'vertical': LineScaleMode.VERTICAL
+	};
+
 	public lineStyle(thickness: number, color: number /*uint*/ = 0, alpha: number = 1,
 		pixelHinting: boolean = false, scaleMode: string = 'normal', caps: string = null,
 		joints: string = null, miterLimit: number = 3): void {
 		this.adaptee.lineStyle(
-			thickness, color, alpha, pixelHinting, <any>scaleMode, <any>caps, <any>joints, miterLimit);
+			thickness, color, alpha, pixelHinting,
+			Graphics._lineScaleModes[scaleMode] ?? LineScaleMode.NORMAL,
+			<any>caps, <any>joints, miterLimit);
 	}
 
 	public lineGradientStyle(type: string, colors: ASArray, alphas: ASArray, ratios: ASArray,
