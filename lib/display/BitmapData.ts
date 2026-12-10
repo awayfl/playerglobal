@@ -153,9 +153,6 @@ export class BitmapData extends ASObject implements IBitmapDrawable, IAssetAdapt
 			if (!this._adaptee) {
 				this._adaptee =	SceneImage2D.getImage(width, height, transparent, fillColor, false,
 					StageManager.getInstance().getStageAt(0));
-
-				// we construct a SceneImage2D direct, use weak, that call dispose after garbaging
-				this._adaptee.useWeakRef();
 			}
 
 		} else {
@@ -293,9 +290,7 @@ export class BitmapData extends ASObject implements IBitmapDrawable, IAssetAdapt
 		//remove all owners
 		this._owners = [];
 
-		if (this._adaptee.canUnload) {
-			this._adaptee.dispose();
-		}
+		this._adaptee.dispose();
 		this._adaptee = null;
 	}
 

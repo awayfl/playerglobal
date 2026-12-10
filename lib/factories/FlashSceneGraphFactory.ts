@@ -155,12 +155,7 @@ export class FlashSceneGraphFactory extends DefaultSceneGraphFactory implements 
 		fillColor: number = null,
 		_powerOfTwo: boolean = true,
 		_symbol: any = null): Image2D {
-		const image = <SceneImage2D> new BitmapData(width, height, transparent, fillColor).adaptee;
-
-		// drop weak ref for symbols
-		image.unuseWeakRef();
-
-		return image;
+		return <SceneImage2D> new BitmapData(width, height, transparent, fillColor).adaptee;
 	}
 
 	createFrameScripts(_scripts: IFrameScript[], _frameIdx: number, _objName: string, _objID: number): IFrameScript[] {
