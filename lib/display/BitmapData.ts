@@ -290,9 +290,7 @@ export class BitmapData extends ASObject implements IBitmapDrawable, IAssetAdapt
 		//remove all owners
 		this._owners = [];
 
-		if (this._adaptee.canDispose) {
-			this._adaptee.dispose();
-		}
+		this._adaptee.dispose();
 		this._adaptee = null;
 	}
 
