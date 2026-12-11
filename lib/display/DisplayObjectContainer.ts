@@ -289,7 +289,7 @@ export class DisplayObjectContainer extends InteractiveObject {
 		}
 		if (dispatchAdded) {
 			child.dispatchStaticEvent(Event.ADDED, child);
-			if (this.adaptee.isOnDisplayList()) {
+			if (this.stage) {
 				child.dispatch_ADDED_TO_STAGE(true);
 			}
 		}
@@ -336,7 +336,7 @@ export class DisplayObjectContainer extends InteractiveObject {
 
 		if (dispatchAdded) {
 			child.dispatchStaticEvent(Event.ADDED);
-			if (this.adaptee.isOnDisplayList()) {
+			if (this.stage) {
 				child.dispatch_ADDED_TO_STAGE(true);
 			}
 		}
