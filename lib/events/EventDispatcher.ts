@@ -47,7 +47,7 @@ export class EventDispatcher extends EventDispatcherBase {
 	public readonly id: number;
 
 	public toString(): string {
-		return '';
+		return `[object ${(<any> this).classInfo.instanceInfo.multiname.name}]`;
 	}
 
 	public hasEventListener(type: string, listener?: (event: Event) => void): boolean {
