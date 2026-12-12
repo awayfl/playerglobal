@@ -9,6 +9,7 @@ import {
 	GradientFillStyle,
 	BitmapFillStyle,
 	IGraphicsData as AwayIGraphicsData,
+	TriangleCulling as AwayTriangleCulling,
 } from '@awayjs/graphics';
 import { ASObject, Float64Vector, Int32Vector } from '@awayfl/avm2';
 import { IAssetAdapter, Matrix as AwayMatrix } from '@awayjs/core';
@@ -18,6 +19,7 @@ import { MovieClip as AwayMovieClip } from '@awayjs/scene';
 import { ASArray, GenericVector, AXClass } from '@awayfl/avm2';
 import { BitmapData } from './BitmapData';
 import { LoaderInfo } from './LoaderInfo';
+import { TriangleCulling } from './TriangleCulling';
 import { SecurityDomain } from '../SecurityDomain';
 import { Matrix } from '../geom/Matrix';
 import { DisplayObject } from './DisplayObject';
@@ -310,8 +312,23 @@ export class Graphics extends ASObject implements IAssetAdapter {
 	}
 
 	public drawTriangles(vertices: Float64Vector, indices: Int32Vector = null,
-		uvtData: Float64Vector = null, culling: string = 'none'): void {
-		this.adaptee.drawTriangles(vertices._view(), indices?._view(), uvtData?._view());
+		uvtData: Float64Vector = null, culling: string = TriangleCulling.NONE): void {
+		if (!vertices)
+			return;
+
+		this.adaptee.drawTriangles(
+			vertices._view(), indices?._view(), uvtData?._view(), Graphics._mapTriangleCulling(culling));
+	}
+
+	private static _mapTriangleCulling(culling: string): number {
+		switch (culling) {
+			case TriangleCulling.POSITIVE:
+				return AwayTriangleCulling.POSITIVE;
+			case TriangleCulling.NEGATIVE:
+				return AwayTriangleCulling.NEGATIVE;
+			default:
+				return AwayTriangleCulling.NONE;
+		}
 	}
 
 	public drawGraphicsData(graphicsData: GenericVector): void {
@@ -372,7 +389,7 @@ export class Graphics extends ASObject implements IAssetAdapter {
 		}
 
 		if (display.GraphicsTrianglePath.axIsType(item)) {
-			// AIR readGraphicsData skips triangles; drawTriangles is not implemented.
+			this.drawTriangles(item.vertices, item.indices, item.uvtData, item.culling);
 			return;
 		}
 
