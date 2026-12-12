@@ -17,6 +17,7 @@ export class URLLoader extends EventDispatcher {
 
 	private _adaptee: URLLoaderAway;
 	private _dataIsNull: boolean = true;
+	private _bytes: ASObject = null;
 
 	// AS bind, defined in trite
 	public $BgdataFormat: string;
@@ -70,8 +71,7 @@ export class URLLoader extends EventDispatcher {
 				return new (<SecurityDomain> this.sec).flash.net.URLVariables(rawData);
 			}
 			case URLLoaderDataFormat.BINARY: {
-				console.warn('[URLLoader] Binary not supported');
-				return null;
+				return this._bytes || (this._bytes = new (<SecurityDomain> this.sec).flash.utils.ByteArray(rawData));
 			}
 
 			default: {
@@ -138,6 +138,12 @@ export class URLLoader extends EventDispatcher {
 		// remap AS to JS before real request,
 		// this is needed because some games fill data object after assigment
 		request.mapToJSData();
+
+		// binary data is loaded as an ArrayBuffer and wrapped in a ByteArray on first access
+		this._adaptee.dataFormat = (this.$BgdataFormat == URLLoaderDataFormat.BINARY)
+			? URLLoaderDataFormat.ARRAY_BUFFER
+			: URLLoaderDataFormat.TEXT;
+		this._bytes = null;
 
 		this._adaptee.load(request.adaptee);
 	}
