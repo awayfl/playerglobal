@@ -161,6 +161,10 @@ export class LoaderInfo extends EventDispatcher {
 	private _swfVersion: number;
 	private _applicationDomain: ApplicationDomain;
 
+	// nominal size from the SWF header, -1 when unknown
+	private _nominalWidth: number = -1;
+	private _nominalHeight: number = -1;
+
 	/**
 	 * The ActionScript version of the loaded SWF file. The language
 	 * version is specified by using the enumerations in the
@@ -438,6 +442,9 @@ export class LoaderInfo extends EventDispatcher {
 	 *               requested information.
 	 */
 	public get height(): number {
+		if (this._nominalHeight >= 0)
+			return this._nominalHeight;
+
 		const node = AVMStage.instance().getNode(this._container);
 		// include rendered stroke thickness
 		const box: Box = PickGroup.getPool(AVMStage.instance().view).getBoundsPicker(node).getBoxBounds(node, true);
@@ -679,6 +686,9 @@ export class LoaderInfo extends EventDispatcher {
 	 *               requested information.
 	 */
 	public get width(): number {
+		if (this._nominalWidth >= 0)
+			return this._nominalWidth;
+
 		const node = AVMStage.instance().getNode(this._container);
 		// include rendered stroke thickness
 		const box: Box = PickGroup.getPool(AVMStage.instance().view).getBoundsPicker(node).getBoxBounds(node, true);
@@ -703,6 +713,11 @@ export class LoaderInfo extends EventDispatcher {
 		// @todo
 		Debug.throwPIR('playerglobals/display/LoaderInfo', 'static getLoaderInfoByDefinition', '');
 		return null;
+	}
+
+	public _setNominalSize(width: number, height: number): void {
+		this._nominalWidth = width;
+		this._nominalHeight = height;
 	}
 
 	public _setApplicationDomain(value: ApplicationDomain) {
