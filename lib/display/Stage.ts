@@ -1066,19 +1066,11 @@ export class Stage extends DisplayObjectContainer {
 	//	but it should find them anyway, because its inheriting from Sprite...
 	//____________________________________
 	public addChild (child: DisplayObject): DisplayObject {
-		child.dispatch_ADDED_TO_STAGE();
-		const returnChild = super.addChild(child);
-		child.adaptee.hasDispatchedAddedToStage = true;
-		child.dispatchStaticEvent(Event.ADDED_TO_STAGE, child);
-		return returnChild;
+		return super.addChild(child);
 	}
 
 	public addChildAt (child: DisplayObject, index: number): DisplayObject {
-		child.dispatch_ADDED_TO_STAGE();
-		const returnChild = super.addChildAt(child, index);
-		child.adaptee.hasDispatchedAddedToStage = true;
-		child.dispatchStaticEvent(Event.ADDED_TO_STAGE, child);
-		return returnChild;
+		return super.addChildAt(child, index);
 	}
 
 	public removeChildAt (index: number): DisplayObject {
