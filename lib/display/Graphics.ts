@@ -11,7 +11,7 @@ import {
 	IGraphicsData as AwayIGraphicsData,
 } from '@awayjs/graphics';
 import { ASObject, Float64Vector, Int32Vector } from '@awayfl/avm2';
-import { Debug, IAssetAdapter, Matrix as AwayMatrix } from '@awayjs/core';
+import { IAssetAdapter, Matrix as AwayMatrix } from '@awayjs/core';
 import { IContainer } from '@awayjs/view';
 import { MovieClip as AwayMovieClip } from '@awayjs/scene';
 
@@ -310,9 +310,8 @@ export class Graphics extends ASObject implements IAssetAdapter {
 	}
 
 	public drawTriangles(vertices: Float64Vector, indices: Int32Vector = null,
-		uvtData: Int32Vector = null, culling: string = 'none'): void {
-		// @todo
-		Debug.throwPIR('playerglobals/display/Graphics', 'drawTriangles', '');
+		uvtData: Float64Vector = null, culling: string = 'none'): void {
+		this.adaptee.drawTriangles(vertices._view(), indices?._view(), uvtData?._view());
 	}
 
 	public drawGraphicsData(graphicsData: GenericVector): void {
