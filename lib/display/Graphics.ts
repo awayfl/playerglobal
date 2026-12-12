@@ -316,19 +316,20 @@ export class Graphics extends ASObject implements IAssetAdapter {
 		if (!vertices)
 			return;
 
-		this.adaptee.drawTriangles(
-			vertices._view(), indices?._view(), uvtData?._view(), Graphics._mapTriangleCulling(culling));
-	}
+		let awayCulling: number;
 
-	private static _mapTriangleCulling(culling: string): number {
 		switch (culling) {
 			case TriangleCulling.POSITIVE:
-				return AwayTriangleCulling.POSITIVE;
+				awayCulling = AwayTriangleCulling.POSITIVE;
+				break;
 			case TriangleCulling.NEGATIVE:
-				return AwayTriangleCulling.NEGATIVE;
+				awayCulling = AwayTriangleCulling.NEGATIVE;
+				break;
 			default:
-				return AwayTriangleCulling.NONE;
+				awayCulling = AwayTriangleCulling.NONE;
 		}
+
+		this.adaptee.drawTriangles(vertices._view(), indices?._view(), uvtData?._view(), awayCulling);
 	}
 
 	public drawGraphicsData(graphicsData: GenericVector): void {
