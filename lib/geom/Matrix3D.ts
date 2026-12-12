@@ -172,14 +172,14 @@ export class Matrix3D extends ASObject {
 	public pointAt(pos: Vector3D, at: Vector3D = null, up: Vector3D = null): void {
 		const m: Float32Array = this._adaptee._rawData;
 
-		let ax: number = 0, ay: number = 0, az: number = -1;
+		let ax: number = 0, ay: number = 1, az: number = 0;
 		if (at) {
 			ax = at.x;
 			ay = at.y;
 			az = at.z;
 		}
 
-		let ux: number = 0, uy: number = -1, uz: number = 0;
+		let ux: number = 0, uy: number = 0, uz: number = 1;
 		if (up) {
 			ux = up.x;
 			uy = up.y;
@@ -192,7 +192,7 @@ export class Matrix3D extends ASObject {
 		ay /= len;
 		az /= len;
 
-		let dot: number = ux * ax + uy * ay + uz * az;
+		const dot: number = ux * ax + uy * ay + uz * az;
 		let lux: number = ux - dot * ax, luy: number = uy - dot * ay, luz: number = uz - dot * az;
 		len = Math.sqrt(lux * lux + luy * luy + luz * luz);
 		lux /= len;
@@ -201,15 +201,14 @@ export class Matrix3D extends ASObject {
 
 		const lsx: number = luy * az - luz * ay, lsy: number = luz * ax - lux * az, lsz: number = lux * ay - luy * ax;
 
-		// world frame: forward towards pos, up made orthogonal to forward, and side = up x forward
+		// world frame: forward towards pos, world up (0, -1, 0) orthogonal to forward
 		let fx: number = pos.x - m[12], fy: number = pos.y - m[13], fz: number = pos.z - m[14];
 		len = Math.sqrt(fx * fx + fy * fy + fz * fz);
 		fx /= len;
 		fy /= len;
 		fz /= len;
 
-		dot = ux * fx + uy * fy + uz * fz;
-		let wux: number = ux - dot * fx, wuy: number = uy - dot * fy, wuz: number = uz - dot * fz;
+		let wux: number = fx * fy, wuy: number = fy * fy - 1, wuz: number = fz * fy;
 		len = Math.sqrt(wux * wux + wuy * wuy + wuz * wuz);
 		wux /= len;
 		wuy /= len;
