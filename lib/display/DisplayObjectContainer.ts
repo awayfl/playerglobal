@@ -78,7 +78,7 @@ export class DisplayObjectContainer extends InteractiveObject {
 
 					(<any>mcadapter).dispatchStaticEvent('added', mcadapter);
 					(<any>mc).just_added_to_timeline = false;
-					mc.hasDispatchedAddedToStage = mc.isOnDisplayList();
+					mc.hasDispatchedAddedToStage = Boolean(this.stage);
 					if (mc.hasDispatchedAddedToStage)
 						(<any>mcadapter).dispatchStaticEvent('addedToStage', mcadapter);
 				}
