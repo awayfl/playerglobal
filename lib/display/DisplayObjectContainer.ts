@@ -78,7 +78,7 @@ export class DisplayObjectContainer extends InteractiveObject {
 
 					(<any>mcadapter).dispatchStaticEvent('added', mcadapter);
 					(<any>mc).just_added_to_timeline = false;
-					mc.hasDispatchedAddedToStage = mc.isOnDisplayList();
+					mc.hasDispatchedAddedToStage = Boolean(this.stage);
 					if (mc.hasDispatchedAddedToStage)
 						(<any>mcadapter).dispatchStaticEvent('addedToStage', mcadapter);
 				}
@@ -289,7 +289,7 @@ export class DisplayObjectContainer extends InteractiveObject {
 		}
 		if (dispatchAdded) {
 			child.dispatchStaticEvent(Event.ADDED, child);
-			if (this.adaptee.isOnDisplayList()) {
+			if (this.stage) {
 				child.dispatch_ADDED_TO_STAGE(true);
 			}
 		}
@@ -336,7 +336,7 @@ export class DisplayObjectContainer extends InteractiveObject {
 
 		if (dispatchAdded) {
 			child.dispatchStaticEvent(Event.ADDED);
-			if (this.adaptee.isOnDisplayList()) {
+			if (this.stage) {
 				child.dispatch_ADDED_TO_STAGE(true);
 			}
 		}
