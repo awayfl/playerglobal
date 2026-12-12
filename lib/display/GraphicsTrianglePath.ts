@@ -5,6 +5,11 @@ export class GraphicsTrianglePath extends ASObject implements IGraphicsData, IGr
 
 	public static classInitializer: any = null;
 
+	// AS3 declares these as public vars (slots) or AS3 accessors, so their values live
+	// under the AS3 public names. linkClass maps each listed TS name onto that AS3
+	// property, so TS code can use item.vertices etc. directly.
+	public static instanceSymbols: string[] = ['indices!', 'vertices!', 'uvtData!', 'culling!'];
+
 	public indices: any/*Int32Vector*/;
 	public vertices: any/*Float64Vector*/;
 	public uvtData: any/*Float64Vector*/;
