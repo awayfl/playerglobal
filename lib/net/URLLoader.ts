@@ -117,6 +117,7 @@ export class URLLoader extends EventDispatcher {
 
 	private completeCallback(event: URLLoaderEvent = null): void {
 		this._dataIsNull = false;
+		this._bytes = null;
 
 		const newEvent: Event = new (<SecurityDomain> this.sec).flash.events.Event(Event.COMPLETE);
 		newEvent.currentTarget = this;
@@ -143,7 +144,6 @@ export class URLLoader extends EventDispatcher {
 		this._adaptee.dataFormat = (this.$BgdataFormat == URLLoaderDataFormat.BINARY)
 			? URLLoaderDataFormat.ARRAY_BUFFER
 			: URLLoaderDataFormat.TEXT;
-		this._bytes = null;
 
 		this._adaptee.load(request.adaptee);
 	}
