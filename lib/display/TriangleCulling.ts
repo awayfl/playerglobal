@@ -1,7 +1,7 @@
-export class TriangleCulling {
-	public static NEGATIVE: string = 'negative';
+export enum TriangleCulling {
+	NEGATIVE = 'negative',
 
-	public static NONE: string = 'none';
+	NONE = 'none',
 
-	public static POSITIVE: string = 'positive';
+	POSITIVE = 'positive',
 }
