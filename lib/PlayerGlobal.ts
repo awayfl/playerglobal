@@ -188,6 +188,7 @@ export class PlayerGlobal implements IPlayerGlobal, ILoader {
 	private _constructStage(sec: SecurityDomain, file: SWFFile) {
 		this._contentLoaderInfo = new sec.flash.display.LoaderInfo(this, this._avmStage.root);
 		this._contentLoaderInfo.url = new URL(file.url, document.baseURI).href;
+		this._contentLoaderInfo._setNominalSize(file.bounds.width / 20, file.bounds.height / 20);
 		this._applicationDomain = new sec.flash.system.ApplicationDomain();
 		this._contentLoaderInfo._setApplicationDomain(this._applicationDomain);
 		this._uncaughtErrorEvents = new sec.flash.events.UncaughtErrorEvents();
