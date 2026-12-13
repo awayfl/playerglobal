@@ -1439,9 +1439,10 @@ export class DisplayObject extends EventDispatcher implements IDisplayObjectAdap
 		const box = this.getBoundsInternal(targetCoordinateSpace, true);
 		const Rectangle = (<SecurityDomain> this.sec).flash.geom.Rectangle;
 
-		// FLASH return strange bounds for cases when object is not has real bounds
+		// AS3 returns an empty rectangle at 0,0 for an object without bounds
+		// (the 6710886.4 coordinates are the AVM1 getBounds result)
 		if (!box)
-			return new Rectangle(6710886.4, 6710886.4,0,0);
+			return new Rectangle();
 
 		return new Rectangle(box.x, box.y, box.width, box.height);
 	}
