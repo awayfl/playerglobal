@@ -47,6 +47,7 @@ import { Matrix3D } from './geom/Matrix3D';
 import { Point } from './geom/Point';
 import { Rectangle } from './geom/Rectangle';
 import { Transform } from './geom/Transform';
+import { Utils3D } from './geom/Utils3D';
 import { Vector3D } from './geom/Vector3D';
 
 import { LocaleID } from './globalization/LocaleID';
@@ -428,7 +429,7 @@ export function initLink() {
 	M('flash.geom.Point', Point);
 	M('flash.geom.Rectangle', Rectangle);
 	M('flash.geom.Transform', Transform);
-	//M('flash.geom.Utils3D', Utils3D);
+	M('flash.geom.Utils3D', Utils3D);
 	M('flash.geom.Vector3D', Vector3D);
 
 	//M('flash.globalization.Collator', Collator);
