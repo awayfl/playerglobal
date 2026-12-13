@@ -170,7 +170,7 @@ export class Matrix3D extends ASObject {
 	}
 
 	public pointAt(pos: Vector3D, at: Vector3D = null, up: Vector3D = null): void {
-		release || notImplemented('public flash.geom.Matrix3D::pointAt'); return;
+		this._adaptee.pointAt(pos.adaptee, at ? at.adaptee : null, up ? up.adaptee : null);
 	}
 
 	public interpolateTo(toMat: Matrix3D, percent: number): void {
