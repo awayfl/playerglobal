@@ -65,7 +65,8 @@ export class Matrix3D extends ASObject {
 	}
 
 	public set position(pos: Vector3D) {
-		this.copyColumnFrom(3, pos);
+		// Flash keeps rawData[15], ignoring pos.w
+		this._adaptee.setPosition(pos.x, pos.y, pos.z);
 	}
 
 	public get determinant(): number {
