@@ -80,11 +80,13 @@ export class SimpleButton extends InteractiveObject {
 		downState: DisplayObject = null,
 		hitTestState: DisplayObject = null) {
 		super();
-		(<AwayMovieClip> this._adaptee).addButtonListeners();
 
 		// build frame 0 now, with a placeholder Sprite that _setState replaces
 		if (this._states)
 			this._adaptee.reset();
+
+		// after reset, which restarts playback
+		(<AwayMovieClip> this._adaptee).addButtonListeners();
 
 		if (upState) this.upState = upState;
 		if (overState) this.overState = overState;
