@@ -1,7 +1,8 @@
 import { DisplayObject } from './DisplayObject';
 import { SoundTransform } from '../media/SoundTransform';
 import { Timeline, DisplayObjectContainer as AwayDisplayObjectContainer,
-	DisplayObject as AwayDisplayObject, IDisplayObjectAdapter, FrameScriptManager } from '@awayjs/scene';
+	DisplayObject as AwayDisplayObject, IDisplayObjectAdapter, FrameScriptManager,
+	ISceneGraphFactory, Sprite as AwaySprite } from '@awayjs/scene';
 import { MovieClip as AwayMovieClip } from '@awayjs/scene';
 import { IVirtualSceneGraphItem } from './IVirtualSceneGraphItem';
 import { AssetBase, Debug } from '@awayjs/core';
@@ -63,6 +64,9 @@ export class SimpleButton extends InteractiveObject {
 
 	private _soundTransform: SoundTransform;
 
+	// up, over and down states of a script-built button
+	private _states: DisplayObject[];
+
 	/**
 	 * Creates a new SimpleButton instance. Any or all of the display objects that represent
 	 * the various button states can be set as parameters in the constructor.
@@ -77,6 +81,59 @@ export class SimpleButton extends InteractiveObject {
 		hitTestState: DisplayObject = null) {
 		super();
 		(<AwayMovieClip> this._adaptee).addButtonListeners();
+
+		// build frame 0 now, with a placeholder Sprite that _setState replaces
+		if (this._states)
+			this._adaptee.reset();
+
+		if (upState) this.upState = upState;
+		if (overState) this.overState = overState;
+		if (downState) this.downState = downState;
+		if (hitTestState) this.hitTestState = hitTestState;
+	}
+
+	// only called for script-built buttons, timeline buttons get their adaptee from the symbol
+	protected createAdaptee(): AwayDisplayObject {
+		this._states = [];
+
+		// frames 0-2 show the up, over and down states
+		// recipe 5 = remove all + add, 6 = remove + add
+		// add stream is (sessionID, depth, symbolID), remove stream is sessionIDs
+		const timeline = new Timeline(<ISceneGraphFactory> <unknown> {
+			createChildInstanceForTimeline: (_timeline: Timeline, symbolID: number) => this._getStateAdaptee(symbolID)
+		});
+		timeline.numKeyFrames = 3;
+		timeline.keyframe_durations = new Uint32Array([1, 1, 1]);
+		timeline.frame_recipe = new Uint8Array([5, 6, 6]);
+		timeline.frame_command_indices = new Uint32Array([0, 1, 3]);
+		timeline.command_index_stream = new Uint32Array([0, 0, 1, 1, 2]);
+		timeline.command_length_stream = new Uint32Array([1, 1, 1, 1, 1]);
+		timeline.add_child_stream = new Uint32Array([1, 0, 0, 2, 0, 1, 3, 0, 2]);
+		timeline.remove_child_stream = new Uint32Array([1, 2]);
+		timeline.init();
+		timeline.isButton = true;
+
+		const adaptee = AwayMovieClip.getNewMovieClip(timeline);
+		adaptee.buttonMode = true;
+		return adaptee;
+	}
+
+	private _getStateAdaptee(index: number): AwayDisplayObject {
+		const state = this._states[index];
+		const child = state ? state.adaptee : AwaySprite.getNewSprite();
+		child._sessionID = index + 1;
+		return child;
+	}
+
+	private _setState(index: number, value: DisplayObject): void {
+		this._states[index] = value;
+
+		// swap the child if this state is showing
+		if ((<AwayMovieClip> this.adaptee).currentFrameIndex != index)
+			return;
+
+		this.removeTimelineChildAt(index + 1);
+		this.addTimelineChildAtDepth(this._getStateAdaptee(index), 0);
 	}
 
 	// todo: this methods are also defined on Sprite
@@ -84,7 +141,9 @@ export class SimpleButton extends InteractiveObject {
 
 	public addTimelineChildAtDepth(child: AwayDisplayObject, depth: number): AwayDisplayObject {
 
-		child.reset();
+		// script states keep their own properties
+		if (!this._states)
+			child.reset();
 
 		const maxIndex = (<AwayDisplayObjectContainer> this.adaptee).numChildren - 1;
 		let index = maxIndex + 1;
@@ -345,7 +404,8 @@ export class SimpleButton extends InteractiveObject {
 		const len = children.length;
 		for (let i = 0; i < len; i++) {
 			const newChild = children[i];
-			newChild.reset();
+			if (!this._states)
+				newChild.reset();
 		}
 	}
 
@@ -362,15 +422,12 @@ export class SimpleButton extends InteractiveObject {
 	 * selects the hitTestState object.
 	 */
 	public get downState (): DisplayObject {
-		// @todo
-		Debug.throwPIR('playerglobals/display/SimpleButton', 'get downState', '');
-		return null;
+		return this._states ? this._states[2] || null : null;
 
 	}
 
 	public set downState (value: DisplayObject) {
-		// @todo
-		Debug.throwPIR('playerglobals/display/SimpleButton', 'set downState', '');
+		this._setState(2, value);
 
 	}
 
@@ -387,15 +444,11 @@ export class SimpleButton extends InteractiveObject {
 	 * and mouseEnabled properties to false.
 	 */
 	public get enabled (): boolean {
-		// @todo
-		Debug.throwPIR('playerglobals/display/SimpleButton', 'get enabled', '');
-		return false;
-
+		return (<AwayMovieClip> this.adaptee).buttonEnabled;
 	}
 
 	public set enabled (value: boolean) {
-		// @todo
-		Debug.throwPIR('playerglobals/display/SimpleButton', 'set enabled', '');
+		(<AwayMovieClip> this.adaptee).buttonEnabled = value;
 	}
 
 	/**
@@ -405,12 +458,14 @@ export class SimpleButton extends InteractiveObject {
 	 * is inactive — it does not respond to user input events.
 	 */
 	public get hitTestState (): DisplayObject {
-		return <DisplayObject> this.adaptee.pickObject.adapter;
+		const pickObject = this.adaptee.pickObject;
+		return pickObject ? <DisplayObject> pickObject.adapter : null;
 
 	}
 
 	public set hitTestState (value: DisplayObject) {
-		this.adaptee.pickObject = <AwayDisplayObjectContainer> value.adaptee;
+		// assigning itself clears pickObject
+		this.adaptee.pickObject = <AwayDisplayObjectContainer> (value ? value.adaptee : this.adaptee);
 
 	}
 
@@ -420,15 +475,12 @@ export class SimpleButton extends InteractiveObject {
 	 * the pointer is positioned over the button.
 	 */
 	public get overState (): DisplayObject {
-		// @todo
-		Debug.throwPIR('playerglobals/display/SimpleButton', 'get overState', '');
-		return null;
+		return this._states ? this._states[1] || null : null;
 
 	}
 
 	public set overState (value: DisplayObject) {
-		// @todo
-		Debug.throwPIR('playerglobals/display/SimpleButton', 'set overState', '');
+		this._setState(1, value);
 	}
 
 	/**
@@ -486,14 +538,11 @@ export class SimpleButton extends InteractiveObject {
 	 * the pointer is not positioned over the button.
 	 */
 	public get upState (): DisplayObject {
-		// @todo
-		Debug.throwPIR('playerglobals/display/SimpleButton', 'get upState', '');
-		return null;
+		return this._states ? this._states[0] || null : null;
 	}
 
 	public set upState (value: DisplayObject) {
-		// @todo
-		Debug.throwPIR('playerglobals/display/SimpleButton', 'set upState', '');
+		this._setState(0, value);
 	}
 
 	/**
@@ -518,14 +567,11 @@ export class SimpleButton extends InteractiveObject {
 	 * <code>myBtn2_btn</code>.</p>
 	 */
 	public get useHandCursor (): boolean {
-		// @todo
-		Debug.throwPIR('playerglobals/display/SimpleButton', 'get useHandCursor', '');
-		return false;
+		return (<AwayMovieClip> this.adaptee).useHandCursor;
 	}
 
 	public set useHandCursor (value: boolean) {
-		// @todo
-		Debug.throwPIR('playerglobals/display/SimpleButton', 'set useHandCursor', '');
+		(<AwayMovieClip> this.adaptee).useHandCursor = value;
 	}
 
 	public clone(): SimpleButton {
