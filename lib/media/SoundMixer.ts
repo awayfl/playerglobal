@@ -108,11 +108,11 @@ export class SoundMixer extends ASObject {
 		_stretchFactor: number /*int*/ = 0
 	): void {
 		release || somewhatImplemented('public flash.media.SoundMixer::static computeSpectrum');
-		const data = new Float32Array(1024);
-		for (let i = 0; i < 1024; i++) {
-			data[i] = Math.random();
+		// overwrite with 512 floats (random until spectrum analysis is supported)
+		outputArray.position = 0;
+		for (let i = 0; i < 512; i++) {
+			outputArray.writeFloat(Math.random());
 		}
-		outputArray.writeRawBytes(<any>data);
 		outputArray.position = 0;
 	}
 
