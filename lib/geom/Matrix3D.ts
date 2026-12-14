@@ -51,8 +51,8 @@ export class Matrix3D extends ASObject {
 	}
 
 	public get rawData(): Float64Vector {
-		const result: Float64Vector = new this.sec.Float64Vector();
-		this.copyRawDataTo(result, 0, false);
+		const result: Float64Vector = new this.sec.Float64Vector(16);
+		result._view().set(this._adaptee._rawData);
 		return result;
 	}
 
