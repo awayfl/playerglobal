@@ -61,7 +61,9 @@ export class Matrix3D extends ASObject {
 	}
 
 	public get position(): Vector3D {
-		return new (<SecurityDomain> this.sec).flash.geom.Vector3D(this._adaptee.position);
+		// a copy with w = 0, as in Flash
+		const p = this._adaptee.position;
+		return new (<SecurityDomain> this.sec).flash.geom.Vector3D(p.x, p.y, p.z);
 	}
 
 	public set position(pos: Vector3D) {
