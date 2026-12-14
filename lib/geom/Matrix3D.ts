@@ -51,8 +51,8 @@ export class Matrix3D extends ASObject {
 	}
 
 	public get rawData(): Float64Vector {
-		const result: Float64Vector = new this.sec.Float64Vector();
-		this.copyRawDataTo(result, 0, false);
+		const result: Float64Vector = new this.sec.Float64Vector(16);
+		result._view().set(this._adaptee._rawData);
 		return result;
 	}
 
@@ -61,11 +61,14 @@ export class Matrix3D extends ASObject {
 	}
 
 	public get position(): Vector3D {
-		return new (<SecurityDomain> this.sec).flash.geom.Vector3D(this._adaptee.position);
+		// a copy with w = 0, as in Flash
+		const p = this._adaptee.position;
+		return new (<SecurityDomain> this.sec).flash.geom.Vector3D(p.x, p.y, p.z);
 	}
 
 	public set position(pos: Vector3D) {
-		this.copyColumnFrom(3, pos);
+		// Flash keeps rawData[15], ignoring pos.w
+		this._adaptee.setPosition(pos.x, pos.y, pos.z);
 	}
 
 	public get determinant(): number {
