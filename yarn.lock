@@ -8,56 +8,56 @@
   integrity sha512-1Yjs2SvM8TflER/OD3cOjhWWOZb58A2t7wpE2S9XfBYTiIl+XFhQG2bjy4Pu1I+EAlCNUzRDYDdFwFYUKvXcIA==
 
 "@awayfl/avm2@^0.2.0":
-  version "0.2.202"
-  resolved "https://registry.yarnpkg.com/@awayfl/avm2/-/avm2-0.2.202.tgz#56a87e25f10c77fe4520be6958783ba13d7ee7c1"
-  integrity sha512-A4RVVGEMoUT0RVe+0dsJGX+KZWBOCa20QlIF9QuJG8pXm5Mv5Ngx5U5lK9CZj23PnpXmpRaHymyetH9PeQ478g==
+  version "0.2.243"
+  resolved "https://registry.yarnpkg.com/@awayfl/avm2/-/avm2-0.2.243.tgz#61d86f631a8fb4f244be3f4319a18755ccb9662a"
+  integrity sha512-se93j6jamli90xlnvNSjFqHT1l8Tq/h1TgcVbQYUwmzGoXc0AM8HGYIcNH9dP4bhvz3f4i3RmzA+sYjt1f3Zeg==
   dependencies:
     xregexp "^4.4.0"
 
 "@awayfl/swf-loader@^0.4.0":
-  version "0.4.116"
-  resolved "https://registry.yarnpkg.com/@awayfl/swf-loader/-/swf-loader-0.4.116.tgz#74d57a31746dfb0d2fd79133f30da2076c87e7da"
-  integrity sha512-uIvFYqAcenbh1FAIUGnBzi6VdCQySa60+iAQEmkbqkf0UFMLDPZz3As/d0CJth2WQ7Y3PJL0yNHkqVVJBFaKiw==
+  version "0.4.139"
+  resolved "https://registry.yarnpkg.com/@awayfl/swf-loader/-/swf-loader-0.4.139.tgz#0f43a2e77613752e34e0617179622b100ee7e184"
+  integrity sha512-fxNB+GoTEWszVMs2ih8/n0HVrZ1yJjrc9iVA5P2aygqnMiXN1OkmlGUrTMlNfpGZGovYad7jHB7dRWDQz3WByQ==
 
 "@awayjs/core@^0.9.0":
-  version "0.9.42"
-  resolved "https://registry.yarnpkg.com/@awayjs/core/-/core-0.9.42.tgz#642cd93793c81667af7e5e535ef707b85861ccdf"
-  integrity sha512-knDlNLv6QQIcKwGzpnZN4Jj3UNW/3lU2VaWpnUAxGttCEYCK6sI2JRIiON9NeqICKl1k3DsPZ84DRvt31+WL1w==
+  version "0.9.66"
+  resolved "https://registry.yarnpkg.com/@awayjs/core/-/core-0.9.66.tgz#a4d845fcb25909bace4a377525de28f3afba1905"
+  integrity sha512-mlJBOx9kuY3OQH0CuK4UN41iFxHpLYHNtMRmBw35bibzbMT+FIQlIQcqA0mf4VH7enuEdU5yILGPVn7Xc28cUw==
 
 "@awayjs/graphics@^0.5.0":
-  version "0.5.80"
-  resolved "https://registry.yarnpkg.com/@awayjs/graphics/-/graphics-0.5.80.tgz#3d7e3454ebb2eecd78001a1bba7dad9dcc59850f"
-  integrity sha512-VNA7I6ysa9SaaGgGFN0fhxmfAWbD8DSUszHvxwY+D6rNGaNgZpAej4yF1tzrB125XFQKtXHpw1K+WmAYYwU2Bg==
+  version "0.5.108"
+  resolved "https://registry.yarnpkg.com/@awayjs/graphics/-/graphics-0.5.108.tgz#5bae7ba02b49bbf65df88443a1a2e380650f5fbb"
+  integrity sha512-GSQffmVWB4WVDPaMSC3xsNZeohnPoN2or5OqAQY7qgfbNQ8bSlO3OLpTzjLoOEJ9E+eTCJ6U8+ru+aDNx3XhFQ==
   dependencies:
     tess2-ts "^1.0.8"
     tess2-wasm "^1.0.9"
 
 "@awayjs/materials@^0.6.0":
-  version "0.6.15"
-  resolved "https://registry.yarnpkg.com/@awayjs/materials/-/materials-0.6.15.tgz#50cdf472df4466e020a7a226b17e1e4a9dd12749"
-  integrity sha512-YmOZ83zRPgbUyyd/HxG1z1/eES+G/8AuH9VUZPer0PP7huQlVxPtfy9iUWjVeX9MAIGN5GFZ1AL4sNVjwA30UQ==
+  version "0.6.26"
+  resolved "https://registry.yarnpkg.com/@awayjs/materials/-/materials-0.6.26.tgz#1999b4f1427e5ba1f57974844c89c1740044bf56"
+  integrity sha512-1Cw7hrHAEDlYXzWUSwLOtUT0j4Ls5NKqejhwTNsPgEIgbfzJDjL50s2EgXbrcltmlv+EAqxXNvGL+KhfzksQbw==
 
 "@awayjs/renderer@^0.11.0":
-  version "0.11.61"
-  resolved "https://registry.yarnpkg.com/@awayjs/renderer/-/renderer-0.11.61.tgz#c9d319ad0e8440455249e6091e7b671674720162"
-  integrity sha512-o0e+nJDvWPr5ho044vC9fXQ+N88puyDfaj+g28Dbw9jtSwtC4cZbnzY6NI2ROrI4xHlRelBYCo2XtGeOW0yioA==
+  version "0.11.114"
+  resolved "https://registry.yarnpkg.com/@awayjs/renderer/-/renderer-0.11.114.tgz#618b9c5359330c6e345a5fa15a56fe669a160db5"
+  integrity sha512-2bZqs3qacNilD/XeRKEjGNY0utwz+8p2XBskOPlx6aQfNFe0jeLX+h4vfeDdAWs/HIEFNc6e54CYnD9kuC02sA==
 
 "@awayjs/scene@^0.13.0":
-  version "0.13.260"
-  resolved "https://registry.yarnpkg.com/@awayjs/scene/-/scene-0.13.260.tgz#454b6318cfa9e7e7b5ba39c458af05f995ff9887"
-  integrity sha512-RlzvzMpF4rYQzK3xZp1I60qWBZy4iZ8z5tPeEwc7Gt3ZN+yJFn2EM/+7LlDNFE7MZyJa7o3eae16sp2LvH1k7Q==
+  version "0.13.338"
+  resolved "https://registry.yarnpkg.com/@awayjs/scene/-/scene-0.13.338.tgz#17eee2f13494f6e97f6073ee294cd4ca71f0b70c"
+  integrity sha512-o7EZX2eyoJlubBpV66jMaP8o3fSvvK6Bks7OCTsyOyJqFk+r+K5H6t5gjEjGDn5pfR9rfKYeyeah5rUHeqOH9g==
   dependencies:
     node-html-parser "^1.4.5"
 
 "@awayjs/stage@^0.11.0":
-  version "0.11.136"
-  resolved "https://registry.yarnpkg.com/@awayjs/stage/-/stage-0.11.136.tgz#d6b7c550470f667158fa2c108f15ca9932e84a88"
-  integrity sha512-S62OfsynZkiguSTMKuKHMgwAcu/H+e8VjVWWg/+eXhwhGf+bsIkj3kHVZo54Un8GsstuIwtLyffSpS9gQ2pnMg==
+  version "0.11.177"
+  resolved "https://registry.yarnpkg.com/@awayjs/stage/-/stage-0.11.177.tgz#8017562cca4f915aeeefc6437a6a58e75cde2bab"
+  integrity sha512-w5ir/u2ihpaYm+RsH7MRHp0rpUnUQ/fsxai91UpBq/TyLYKBV/udkksobKIciVecTHNFQcvdso0F0X+2n81LGg==
 
 "@awayjs/view@^0.6.0":
-  version "0.6.58"
-  resolved "https://registry.yarnpkg.com/@awayjs/view/-/view-0.6.58.tgz#78f887ccbd2e424c12d5c768b4bc5554e4a5d6cb"
-  integrity sha512-IKNUsPaHqervNgL7ZGCU/exwe3GnAlTbulOrrwWsoBOWk2Q3xWUfJ81liqTpa3dfVmObi4VM8fXhCkm0g54E9g==
+  version "0.6.104"
+  resolved "https://registry.yarnpkg.com/@awayjs/view/-/view-0.6.104.tgz#ce7251cddb7ce3ab33b999a0c0e9aabf9e5f6320"
+  integrity sha512-vQFC9vQHWCIzA6Oc3qT5iDILNqKgmBmbIWt84J7XmSLtOGMvcNAvwkDtkBR4lnAo6A092kCPJYP97ROgulGQqA==
 
 "@babel/code-frame@7.12.11":
   version "7.12.11"
@@ -81,12 +81,11 @@
     js-tokens "^4.0.0"
 
 "@babel/runtime-corejs3@^7.12.1":
-  version "7.22.6"
-  resolved "https://registry.yarnpkg.com/@babel/runtime-corejs3/-/runtime-corejs3-7.22.6.tgz#e8e625eb3db29491e0326b3aeb9929c43b270ae4"
-  integrity sha512-M+37LLIRBTEVjktoJjbw4KVhupF0U/3PYUCbBwgAd9k17hoKhRu1n935QiG7Tuxv0LJOMrb2vuKEeYUlv0iyiw==
+  version "7.29.19"
+  resolved "https://registry.yarnpkg.com/@babel/runtime-corejs3/-/runtime-corejs3-7.29.19.tgz#7bbbdaebd8fe64d78721d8693c71733b5b44d20e"
+  integrity sha512-KmRfXAOakpsw1TQPdsptjbGAKivaaE8hkTk+wIVlTwDGKcQUxoT7trdh0ScwAWN4hDRqB586TCcBuOWy40HHZg==
   dependencies:
-    core-js-pure "^3.30.2"
-    regenerator-runtime "^0.13.11"
+    core-js-pure "^3.48.0"
 
 "@eslint/eslintrc@^0.4.3":
   version "0.4.3"
@@ -495,10 +494,10 @@ concat-map@0.0.1:
   resolved "https://registry.yarnpkg.com/concat-map/-/concat-map-0.0.1.tgz#d8a96bd77fd68df7793a73036a3ba0d5405d477b"
   integrity sha512-/Srv4dswyQNBfohGpz9o6Yb3Gz3SrUDqBH5rTuhGR7ahtlbYKnVxw2bCFMRljaA7EXHaXZ8wsHdodFvbkhKmqg==
 
-core-js-pure@^3.30.2:
-  version "3.32.0"
-  resolved "https://registry.yarnpkg.com/core-js-pure/-/core-js-pure-3.32.0.tgz#5d79f85da7a4373e9a06494ccbef995a4c639f8b"
-  integrity sha512-qsev1H+dTNYpDUEURRuOXMvpdtAnNEvQWS/FMJ2Vb5AY8ZP4rAPQldkE27joykZPJTe0+IVgHZYh1P5Xu1/i1g==
+core-js-pure@^3.48.0:
+  version "3.51.0"
+  resolved "https://registry.yarnpkg.com/core-js-pure/-/core-js-pure-3.51.0.tgz#5b57ebf028ba61502177c27bc24a9c162c1c120b"
+  integrity sha512-NE4SFDJ+qzQeqHG2vVSNwopzS6zZNPYJ5kinIqs+OofTqGzOmICgT89E/yvS9XY7rwb3eU1utWXTJ9nVFqv74A==
 
 cross-spawn@^7.0.2:
   version "7.0.3"
@@ -1090,11 +1089,6 @@ randombytes@^2.1.0:
   integrity sha512-vYl3iOX+4CKUWuxGi9Ukhie6fsqXqS9FE2Zaic4tNFD2N2QQaXOMFbuKK4QmDHC0JO6B1Zp41J0LpT0oR68amQ==
   dependencies:
     safe-buffer "^5.1.0"
-
-regenerator-runtime@^0.13.11:
-  version "0.13.11"
-  resolved "https://registry.yarnpkg.com/regenerator-runtime/-/regenerator-runtime-0.13.11.tgz#f6dca3e7ceec20590d07ada785636a90cdca17f9"
-  integrity sha512-kY1AZVr2Ra+t+piVaJ4gxaFaReZVH40AKNo7UCX6W+dEwBo/2oZJzqfuN1qLq1oL45o56cPaTXELwrTh8Fpggg==
 
 regexpp@^3.1.0:
   version "3.2.0"
