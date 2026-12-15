@@ -98,7 +98,7 @@ export class ColorTransform extends ASObject {
 	}
 
 	public set alphaMultiplier(value: number) {
-		this._adaptee._rawData[3] = +value;
+		this._adaptee.alphaMultiplier = +value;
 	}
 
 	/**
@@ -111,7 +111,7 @@ export class ColorTransform extends ASObject {
 	}
 
 	public set alphaOffset(value: number) {
-		this._adaptee._rawData[7] = +value;
+		this._adaptee.alphaOffset = +value;
 	}
 
 	/**
@@ -122,7 +122,7 @@ export class ColorTransform extends ASObject {
 	}
 
 	public set blueMultiplier(value: number) {
-		this._adaptee._rawData[2] = +value;
+		this._adaptee.blueMultiplier = +value;
 	}
 
 	/**
@@ -134,7 +134,7 @@ export class ColorTransform extends ASObject {
 	}
 
 	public set blueOffset(value: number) {
-		this._adaptee._rawData[6] = +value;
+		this._adaptee.blueOffset = +value;
 	}
 
 	/**
@@ -145,7 +145,7 @@ export class ColorTransform extends ASObject {
 	}
 
 	public set greenMultiplier(value: number) {
-		this._adaptee._rawData[1] = +value;
+		this._adaptee.greenMultiplier = +value;
 	}
 
 	/**
@@ -157,7 +157,7 @@ export class ColorTransform extends ASObject {
 	}
 
 	public set greenOffset(value: number) {
-		this._adaptee._rawData[5] = +value;
+		this._adaptee.greenOffset = +value;
 	}
 
 	/**
@@ -168,7 +168,7 @@ export class ColorTransform extends ASObject {
 	}
 
 	public set redMultiplier(value: number) {
-		this._adaptee._rawData[0] = +value;
+		this._adaptee.redMultiplier = +value;
 	}
 
 	/**
@@ -180,7 +180,7 @@ export class ColorTransform extends ASObject {
 	}
 
 	public set redOffset(value: number) {
-		this._adaptee._rawData[4] = +value;
+		this._adaptee.redOffset = +value;
 	}
 
 	public get color(): number {
@@ -196,14 +196,7 @@ export class ColorTransform extends ASObject {
 	}
 
 	public preMultiply(second: ColorTransform): void {
-		this._adaptee._rawData[4] += second.adaptee._rawData[4] * this._adaptee._rawData[0];
-		this._adaptee._rawData[5] += second.adaptee._rawData[5] * this._adaptee._rawData[1];
-		this._adaptee._rawData[6] += second.adaptee._rawData[6] * this._adaptee._rawData[2];
-		this._adaptee._rawData[7] += second.adaptee._rawData[7] * this._adaptee._rawData[3];
-		this._adaptee._rawData[0] *= second.adaptee._rawData[0];
-		this._adaptee._rawData[1] *= second.adaptee._rawData[1];
-		this._adaptee._rawData[2] *= second.adaptee._rawData[2];
-		this._adaptee._rawData[3] *= second.adaptee._rawData[3];
+		this._adaptee.prepend(second.adaptee);
 	}
 
 	public copyFrom(sourceColorTransform: ColorTransform): void {
@@ -227,14 +220,16 @@ export class ColorTransform extends ASObject {
 			bm = +blueMultiplier,
 			am = +alphaMultiplier;
 
-		this._adaptee._rawData[0] = (rm === rm) ? rm : 1;
-		this._adaptee._rawData[1] = (gm === gm) ? gm : 1;
-		this._adaptee._rawData[2] = (bm === bm) ? bm : 1;
-		this._adaptee._rawData[3] = (am === am) ? am : 1;
-		this._adaptee._rawData[4] = +redOffset || 0;
-		this._adaptee._rawData[5] = +greenOffset || 0;
-		this._adaptee._rawData[6] = +blueOffset || 0;
-		this._adaptee._rawData[7] = +alphaOffset || 0;
+		this._adaptee.setTo(
+			(rm === rm) ? rm : 1,
+			(gm === gm) ? gm : 1,
+			(bm === bm) ? bm : 1,
+			(am === am) ? am : 1,
+			+redOffset || 0,
+			+greenOffset || 0,
+			+blueOffset || 0,
+			+alphaOffset || 0
+		);
 	}
 
 	public clone(): ColorTransform {
