@@ -220,14 +220,16 @@ export class ColorTransform extends ASObject {
 			bm = +blueMultiplier,
 			am = +alphaMultiplier;
 
-		this._adaptee.redMultiplier = (rm === rm) ? rm : 1;
-		this._adaptee.greenMultiplier = (gm === gm) ? gm : 1;
-		this._adaptee.blueMultiplier = (bm === bm) ? bm : 1;
-		this._adaptee.alphaMultiplier = (am === am) ? am : 1;
-		this._adaptee.redOffset = +redOffset || 0;
-		this._adaptee.greenOffset = +greenOffset || 0;
-		this._adaptee.blueOffset = +blueOffset || 0;
-		this._adaptee.alphaOffset = +alphaOffset || 0;
+		this._adaptee.setTo(
+			(rm === rm) ? rm : 1,
+			(gm === gm) ? gm : 1,
+			(bm === bm) ? bm : 1,
+			(am === am) ? am : 1,
+			+redOffset || 0,
+			+greenOffset || 0,
+			+blueOffset || 0,
+			+alphaOffset || 0
+		);
 	}
 
 	public clone(): ColorTransform {
