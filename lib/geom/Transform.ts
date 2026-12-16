@@ -3,7 +3,7 @@ import { Matrix } from './Matrix';
 import { ColorTransform } from './ColorTransform';
 import { Rectangle } from './Rectangle';
 import { Matrix3D } from './Matrix3D';
-import { release, notImplemented } from '@awayfl/swf-loader';
+import { release, notImplemented, AVMStage } from '@awayfl/swf-loader';
 import { PerspectiveProjection } from './PerspectiveProjection';
 import { DisplayObject } from '../display/DisplayObject';
 
@@ -28,6 +28,8 @@ import { SecurityDomain } from '../SecurityDomain';
 // Class: Transform
 export class Transform extends ASObject {
 	private _adaptee: AwayTransform;
+	private _displayObject: DisplayObject;
+	private _perspectiveProjection: PerspectiveProjection = null;
 
 	static classInitializer: any = null;
 
@@ -35,13 +37,14 @@ export class Transform extends ASObject {
 		return this._adaptee;
 	}
 
-	constructor (displayObjectAdaptee: DisplayObject | AwayTransform) {
+	constructor (displayObject: DisplayObject) {
 		super();
 
-		if (!displayObjectAdaptee)
+		if (!displayObject)
 			this.sec.throwError('ArgumentError', Errors.NullPointerError, 'displayObject');
 
-		this._adaptee = (displayObjectAdaptee instanceof AwayTransform) ? displayObjectAdaptee : new AwayTransform();
+		this._displayObject = displayObject;
+		this._adaptee = displayObject.adaptee.transform;
 	}
 
 	public get matrix(): Matrix {
@@ -94,12 +97,19 @@ export class Transform extends ASObject {
 	}
 
 	public get perspectiveProjection(): PerspectiveProjection {
-		release || notImplemented('public flash.geom.Transform::get perspectiveProjection');
+		// a root always has one, centred on the stage
+		if (!this._perspectiveProjection && this._displayObject.adaptee.isAVMScene) {
+			const stage: AVMStage = AVMStage.instance();
+			this._perspectiveProjection = new (<SecurityDomain> this.sec).flash.geom.PerspectiveProjection(
+				55, stage.stageWidth / 2, stage.stageHeight / 2, stage.stageWidth);
+		}
 
-		return new PerspectiveProjection();
+		return this._perspectiveProjection;
 	}
 
 	public set perspectiveProjection(projection: PerspectiveProjection) {
-		release || notImplemented('public flash.geom.Transform::set perspectiveProjection');
+		// Flash stores a copy, with focalLength based on the stage width
+		this._perspectiveProjection = projection ? new (<SecurityDomain> this.sec).flash.geom.PerspectiveProjection(
+			projection._fieldOfView, projection._centerX, projection._centerY, AVMStage.instance().stageWidth) : null;
 	}
 }
