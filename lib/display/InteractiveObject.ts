@@ -623,7 +623,7 @@ export class InteractiveObject extends DisplayObject {
 
 	private _keyUpCallbackDelegate: (event: any) => void;
 	private keyUpCallback(event: any = null): boolean {
-		if (AVMStage.instance().isPaused)
+		if (AVMStage.instance().isPaused || event.type === 'keypress')
 			return;
 		if (window.event) {
 			window.event.returnValue = false;
@@ -633,7 +633,7 @@ export class InteractiveObject extends DisplayObject {
 			new (<SecurityDomain> this.sec).flash.events.KeyboardEvent(KeyboardEvent.KEY_UP,
 				true,
 				false,
-				event.charCode,
+				this.getKeyCharCode(event),
 				event.keyCode,
 				event.location,
 				event.ctrlKey,
@@ -678,8 +678,25 @@ export class InteractiveObject extends DisplayObject {
 	}
 
 	private _keyDownCallbackDelegate: (event: any) => void;
+	// Flash charCode for the DOM key event (DOM keydown/keyup charCode is 0).
+	private getKeyCharCode(event: any): number {
+		const key: string = event.key;
+		if (key && key.length === 1)
+			return key.charCodeAt(0);
+		switch (event.keyCode) {
+			case 8: // backspace
+			case 9: // tab
+			case 13: // enter
+			case 27: // escape
+				return event.keyCode;
+			case 46: // delete
+				return 127;
+		}
+		return 0;
+	}
+
 	private keyDownCallback(event: any = null): boolean {
-		if (AVMStage.instance().isPaused)
+		if (AVMStage.instance().isPaused || event.type === 'keypress')
 			return;
 		if (window.event) {
 			window.event.returnValue = false;
@@ -690,7 +707,7 @@ export class InteractiveObject extends DisplayObject {
 		(<any>newkeyBoardEvent).axInitializer(KeyboardEvent.KEY_DOWN);
 		//newkeyBoardEvent.type=KeyboardEvent.KEY_DOWN;
 		newkeyBoardEvent.keyCode = event.keyCode;
-		newkeyBoardEvent.charCode = event.charCode;
+		newkeyBoardEvent.charCode = this.getKeyCharCode(event);
 		newkeyBoardEvent.shiftKey = event.shiftKey;
 		newkeyBoardEvent.ctrlKey = event.ctrlKey;
 		newkeyBoardEvent.altKey = event.altKey;
