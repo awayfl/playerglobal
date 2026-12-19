@@ -63,6 +63,7 @@ import { SoundMixer } from './media/SoundMixer';
 import { IOErrorEvent } from './events/IOErrorEvent';
 import { Vector3D } from './geom/Vector3D';
 import { Matrix3D } from './geom/Matrix3D';
+import { PerspectiveProjection } from './geom/PerspectiveProjection';
 import { Shape } from './display/Shape';
 import { TimerEvent } from './events/TimerEvent';
 import { GlowFilter } from './filters/GlowFilter';
@@ -152,7 +153,8 @@ export class SecurityDomain extends AXSecurityDomain {
 			ColorTransform: ColorTransform,
 			Transform: Transform,
 			Vector3D: Vector3D,
-			Matrix3D: Matrix3D
+			Matrix3D: Matrix3D,
+			PerspectiveProjection: PerspectiveProjection
 		},
 		net: {
 			URLRequest: URLRequest,
