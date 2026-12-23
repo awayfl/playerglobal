@@ -223,11 +223,7 @@ if (USE_WEAK) {
 }
 
 export class BroadcastEventDispatchQueue {
-	/**
-	 * The queues start off compact but can have null values if event targets are removed.
-	 * Periodically we compact them if too many null values exist.
-	 */
-	private _queues: Record<string,  Record<number, WeakRef<EventDispatcher>> | Record<number, EventDispatcher>> = {};
+	private _queues: Record<string, Map<number, WeakRef<EventDispatcher> | EventDispatcher>> = {};
 	private static _instance: BroadcastEventDispatchQueue;
 	public static getInstance(): BroadcastEventDispatchQueue {
 		return BroadcastEventDispatchQueue._instance
@@ -235,49 +231,52 @@ export class BroadcastEventDispatchQueue {
 	}
 
 	add(type: string, target: EventDispatcher) {
-		// release || assert(Event.isBroadcastEventType(type), "Can only register broadcast events.");
-		const queue = this._queues[type] || (this._queues[type] = []);
+		const queue = this._queues[type] || (this._queues[type] = new Map());
 
-		if (queue[target.id])
+		if (queue.has(target.id))
 			return;
 
-		queue[target.id] = (USE_WEAK ? new self.WeakRef(target) : target);
+		queue.set(target.id, USE_WEAK ? new self.WeakRef(target) : target);
 	}
 
 	remove(type: string, target: EventDispatcher) {
-		//release || assert (Event.isBroadcastEventType(type), "Can only unregister broadcast events.");
 		const queue = this._queues[type];
 		release || assert(queue, 'There should already be a queue for this.');
-		delete queue[target.id];
+		queue.delete(target.id);
 	}
 
 	dispatchEvent(event: Event) {
-		//release || assert (event.isBroadcastEvent(), "Cannot dispatch non-broadcast events.");
 		const queue = this._queues[event._type];
 
-		//return if no listeners exist for event type
 		if (!queue)
 			return;
 
-		for (const key in queue) {
-			let target = queue[key];
-			if (USE_WEAK)
-				target = (<WeakRef<EventDispatcher>> target)?.deref();
+		// Preserve registration order; snapshot keys so listeners added mid-dispatch run next frame.
+		const keys = Array.from(queue.keys());
+		for (let i = 0; i < keys.length; i++) {
+			const key = keys[i];
+			const entry = queue.get(key);
+			if (!entry)
+				continue;
+
+			const target = USE_WEAK
+				? (<WeakRef<EventDispatcher>> entry).deref()
+				: <EventDispatcher> entry;
 
 			if (target) {
 				const dispatchedEvent = new (<SecurityDomain> event.sec).flash.events.Event(
 					event.type, event.bubbles, event.cancelable
 				);
 				dispatchedEvent._isBroadcastEvent = event._isBroadcastEvent;
-				(<EventDispatcher> target).dispatchEvent(dispatchedEvent);
+				target.dispatchEvent(dispatchedEvent);
 			} else {
 				console.debug('[BroadcastEventDispatchQueue] Broadcast target was deleted by GC:', key);
-				delete queue[key];
+				queue.delete(key);
 			}
 		}
 	}
 
 	getQueueLength(type: string) {
-		return this._queues[type] ? Object.getOwnPropertyNames(this._queues[type]).length : 0;
+		return this._queues[type] ? this._queues[type].size : 0;
 	}
 }

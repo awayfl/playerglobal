@@ -289,10 +289,16 @@ export class Stage extends DisplayObjectContainer {
 		 * 		- dispatch RENDER (only if stage.invalidate was called)
 		 * */
 
+		const rootContainer = (<AwayDisplayObjectContainer> this._stage.adaptee);
+		const firstChild = rootContainer.numChildren > 0 ? rootContainer.getChildAt(0) : null;
+		const isFirstFrame = Boolean(firstChild && (<any> firstChild).firstFrameOnSWFStart);
+
 		OrphanManager.updateOrphans();
 
-		// run all queued framescripts
-		FrameScriptManager.execute_queue();
+		// Run orphan framescripts, but defer frame 1 scripts until after FRAME_CONSTRUCTED.
+		if (!isFirstFrame) {
+			FrameScriptManager.execute_queue();
+		}
 
 		//	advance the stage - this updates the timeline
 		//	objects get removed, created and updated - framescripts get queued
