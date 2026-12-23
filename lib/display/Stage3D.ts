@@ -99,13 +99,28 @@ export class Stage3D extends EventDispatcher {
 
 	public _onContextDisposed(recreate: boolean, profile: string): void {
 		this._context3D = null;
-		if (this._entry) {
-			this._entry.width = 0;
-			this._entry.height = 0;
-			this._syncLayout();
-		}
 		if (recreate) {
+			if (this._entry) {
+				this._entry.width = 0;
+				this._entry.height = 0;
+				this._syncLayout();
+			}
 			this.requestContext3D('auto', profile);
+		} else {
+			if (this._entry) {
+				try {
+					(<any> AVMStage.instance()).unregisterStage3D(this._entry);
+				} catch (_e) {
+					// ignore if no AVMStage
+				}
+				this._entry = null;
+			}
+			if (this._canvas) {
+				if (this._canvas.parentNode) {
+					this._canvas.parentNode.removeChild(this._canvas);
+				}
+				this._canvas = null;
+			}
 		}
 	}
 

@@ -30,10 +30,10 @@ export class IndexBuffer3D extends ASObject {
 		if (!this._buffer || !data || count <= 0) return;
 		const n = count | 0;
 		const u16 = new Uint16Array(n);
-		const buf = (data as any)._buffer;
-		if (buf) {
+		const view = (data as any)._view ? (data as any)._view() : null;
+		if (view) {
 			for (let i = 0; i < n; i++) {
-				u16[i] = buf[i];
+				u16[i] = view[i];
 			}
 		} else {
 			for (let i = 0; i < n; i++) {

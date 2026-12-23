@@ -76,6 +76,11 @@ function mapStencilAction(gl: WebGLRenderingContext, a: string): number {
 	}
 }
 
+const CONTEXT3D_DISPOSED_ERROR = {
+	code: 3694,
+	message: 'The object was disposed by an earlier call of dispose() on it.',
+};
+
 export class Context3D extends EventDispatcher {
 	static axClass: any;
 	static classInitializer: any = null;
@@ -111,11 +116,16 @@ export class Context3D extends EventDispatcher {
 	private _colorMask: [boolean, boolean, boolean, boolean] = [true, true, true, true];
 	private _depthMask: boolean = true;
 	private _cullFace: string = Context3DTriangleFace.NONE;
+	private _stencilRef: number = 0;
+	private _stencilReadMask: number = 0xff;
 	private _stencilWriteMask: number = 0xff;
+	private _stencilFrontCompare: string = Context3DCompareMode.ALWAYS;
+	private _stencilBackCompare: string = Context3DCompareMode.ALWAYS;
 	private _scissorRect: Rectangle = null;
 	private _renderTarget: TextureBase = null;
 	private _renderTargetWidth: number = 0;
 	private _renderTargetHeight: number = 0;
+	private _resources: Set<{ dispose(): void }> = new Set();
 
 	constructor() {
 		super();
@@ -152,17 +162,26 @@ export class Context3D extends EventDispatcher {
 		this._stencilRef = 0;
 		this._stencilReadMask = 0xff;
 		this._stencilWriteMask = 0xff;
+		this._stencilFrontCompare = Context3DCompareMode.ALWAYS;
+		this._stencilBackCompare = Context3DCompareMode.ALWAYS;
 		this._scissorRect = null;
 		this._renderTarget = null;
 		this._renderTargetWidth = 0;
 		this._renderTargetHeight = 0;
+		this._resources = new Set();
 
 		const maxRb = gl.getParameter(gl.MAX_RENDERBUFFER_SIZE) || 4096;
 		this._maxBackBufferWidth = Math.min(4096, maxRb);
 		this._maxBackBufferHeight = Math.min(4096, maxRb);
 
 		// Flash Stage3D uses CW front-facing triangles on backbuffer
+		gl.bindFramebuffer(gl.FRAMEBUFFER, null);
 		gl.frontFace(gl.CW);
+		gl.disable(gl.SCISSOR_TEST);
+		gl.disable(gl.CULL_FACE);
+		gl.disable(gl.STENCIL_TEST);
+		gl.colorMask(true, true, true, true);
+		gl.stencilMask(0xff);
 		gl.enable(gl.DEPTH_TEST);
 		gl.depthFunc(gl.LESS);
 		gl.depthMask(true);
@@ -232,12 +251,15 @@ export class Context3D extends EventDispatcher {
 			gl.clearColor(+red, +green, +blue, +alpha);
 			gl.colorMask(true, true, true, true);
 		}
-		if ((mask & Context3DClearMask.DEPTH) && this._enableDepthAndStencil) {
+		const hasDepthStencil = this._renderTarget
+			? this._renderTarget._fboHasDepthStencil
+			: this._enableDepthAndStencil;
+		if ((mask & Context3DClearMask.DEPTH) && hasDepthStencil) {
 			glMask |= gl.DEPTH_BUFFER_BIT;
 			gl.clearDepth(+depth);
 			gl.depthMask(true);
 		}
-		if ((mask & Context3DClearMask.STENCIL) && this._enableDepthAndStencil) {
+		if ((mask & Context3DClearMask.STENCIL) && hasDepthStencil) {
 			glMask |= gl.STENCIL_BUFFER_BIT;
 			gl.clearStencil(stencil | 0);
 			gl.stencilMask(0xff);
@@ -269,7 +291,48 @@ export class Context3D extends EventDispatcher {
 		this._gl.flush();
 	}
 
+	private _requireGL(): WebGLRenderingContext {
+		if (!this._gl) {
+			this.sec.throwError('Error', CONTEXT3D_DISPOSED_ERROR);
+		}
+		return this._gl;
+	}
+
 	public dispose(recreate: boolean = true): void {
+		if (!this._gl) return;
+		const gl = this._gl;
+
+		if (this._resources) {
+			this._resources.forEach((res) => res.dispose());
+			this._resources.clear();
+		}
+
+		// Reset GL state so a recreated Context3D starts clean
+		gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+		gl.bindBuffer(gl.ARRAY_BUFFER, null);
+		gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, null);
+		gl.useProgram(null);
+		for (let i = 0; i < 8; i++) {
+			gl.disableVertexAttribArray(i);
+			gl.activeTexture(gl.TEXTURE0 + i);
+			gl.bindTexture(gl.TEXTURE_2D, null);
+			gl.bindTexture(gl.TEXTURE_CUBE_MAP, null);
+		}
+		gl.disable(gl.SCISSOR_TEST);
+		gl.disable(gl.CULL_FACE);
+		gl.disable(gl.STENCIL_TEST);
+		gl.colorMask(true, true, true, true);
+		gl.depthMask(true);
+		gl.stencilMask(0xff);
+		gl.stencilFuncSeparate(gl.FRONT_AND_BACK, gl.ALWAYS, 0, 0xff);
+		gl.stencilOpSeparate(gl.FRONT_AND_BACK, gl.KEEP, gl.KEEP, gl.KEEP);
+
+		this._program = null;
+		this._renderTarget = null;
+		this._scissorRect = null;
+		this._vertexBuffers.fill(null);
+		this._textures.fill(null);
+		this._samplerStates.fill(null);
 		this._driverInfo = 'Disposed';
 		this._gl = null;
 		if (this._stage3D && this._stage3D._onContextDisposed) {
@@ -278,8 +341,10 @@ export class Context3D extends EventDispatcher {
 	}
 
 	public createProgram(): Program3D {
+		const gl = this._requireGL();
 		const p = this.sec.system.getClass(Multiname.FromFQNString('flash.display3D.Program3D', NamespaceType.Public)).axConstruct([]) as unknown as Program3D;
-		p._init(this._gl);
+		p._init(gl);
+		this._resources.add(p);
 		return p;
 	}
 
@@ -288,11 +353,13 @@ export class Context3D extends EventDispatcher {
 		data32PerVertex: number,
 		bufferUsage: string = Context3DBufferUsage.STATIC_DRAW
 	): VertexBuffer3D {
+		const gl = this._requireGL();
 		const vb = this.sec.system.getClass(Multiname.FromFQNString('flash.display3D.VertexBuffer3D', NamespaceType.Public)).axConstruct([]) as unknown as VertexBuffer3D;
 		const usage = bufferUsage === Context3DBufferUsage.DYNAMIC_DRAW
-			? this._gl.DYNAMIC_DRAW
-			: this._gl.STATIC_DRAW;
-		vb._init(this._gl, numVertices, data32PerVertex, usage);
+			? gl.DYNAMIC_DRAW
+			: gl.STATIC_DRAW;
+		vb._init(gl, numVertices, data32PerVertex, usage);
+		this._resources.add(vb);
 		return vb;
 	}
 
@@ -300,11 +367,13 @@ export class Context3D extends EventDispatcher {
 		numIndices: number,
 		bufferUsage: string = Context3DBufferUsage.STATIC_DRAW
 	): IndexBuffer3D {
+		const gl = this._requireGL();
 		const ib = this.sec.system.getClass(Multiname.FromFQNString('flash.display3D.IndexBuffer3D', NamespaceType.Public)).axConstruct([]) as unknown as IndexBuffer3D;
 		const usage = bufferUsage === Context3DBufferUsage.DYNAMIC_DRAW
-			? this._gl.DYNAMIC_DRAW
-			: this._gl.STATIC_DRAW;
-		ib._init(this._gl, numIndices, usage);
+			? gl.DYNAMIC_DRAW
+			: gl.STATIC_DRAW;
+		ib._init(gl, numIndices, usage);
+		this._resources.add(ib);
 		return ib;
 	}
 
@@ -315,8 +384,10 @@ export class Context3D extends EventDispatcher {
 		optimizeForRenderToTexture: boolean,
 		_streamingLevels: number = 0
 	): Texture {
+		const gl = this._requireGL();
 		const t = this.sec.system.getClass(Multiname.FromFQNString('flash.display3D.textures.Texture', NamespaceType.Public)).axConstruct([]) as unknown as Texture;
-		t._initTexture(this._gl, this._gl.TEXTURE_2D, width, height, format, optimizeForRenderToTexture, false);
+		t._initTexture(gl, gl.TEXTURE_2D, width, height, format, optimizeForRenderToTexture, false);
+		this._resources.add(t);
 		return t;
 	}
 
@@ -326,8 +397,10 @@ export class Context3D extends EventDispatcher {
 		format: string,
 		optimizeForRenderToTexture: boolean
 	): RectangleTexture {
+		const gl = this._requireGL();
 		const t = this.sec.system.getClass(Multiname.FromFQNString('flash.display3D.textures.RectangleTexture', NamespaceType.Public)).axConstruct([]) as unknown as RectangleTexture;
-		t._initTexture(this._gl, this._gl.TEXTURE_2D, width, height, format, optimizeForRenderToTexture, true);
+		t._initTexture(gl, gl.TEXTURE_2D, width, height, format, optimizeForRenderToTexture, true);
+		this._resources.add(t);
 		return t;
 	}
 
@@ -337,12 +410,15 @@ export class Context3D extends EventDispatcher {
 		optimizeForRenderToTexture: boolean,
 		_streamingLevels: number = 0
 	): CubeTexture {
+		const gl = this._requireGL();
 		const t = this.sec.system.getClass(Multiname.FromFQNString('flash.display3D.textures.CubeTexture', NamespaceType.Public)).axConstruct([]) as unknown as CubeTexture;
-		t._initTexture(this._gl, this._gl.TEXTURE_CUBE_MAP, size, size, format, optimizeForRenderToTexture, false);
+		t._initTexture(gl, gl.TEXTURE_CUBE_MAP, size, size, format, optimizeForRenderToTexture, false);
+		this._resources.add(t);
 		return t;
 	}
 
 	public createVideoTexture(): VideoTexture {
+		this._requireGL();
 		return this.sec.system.getClass(Multiname.FromFQNString('flash.display3D.textures.VideoTexture', NamespaceType.Public)).axConstruct([]) as unknown as VideoTexture;
 	}
 
@@ -459,12 +535,15 @@ export class Context3D extends EventDispatcher {
 	public setTextureInternal(sampler: number, texture: Texture): void {
 		this.setTextureAt(sampler, texture);
 	}
+
 	public setCubeTextureInternal(sampler: number, texture: CubeTexture): void {
 		this.setTextureAt(sampler, texture);
 	}
+
 	public setRectangleTextureInternal(sampler: number, texture: RectangleTexture): void {
 		this.setTextureAt(sampler, texture);
 	}
+
 	public setVideoTextureInternal(sampler: number, texture: VideoTexture): void {
 		this.setTextureAt(sampler, texture);
 	}
@@ -555,6 +634,13 @@ export class Context3D extends EventDispatcher {
 				? gl.BACK
 				: gl.FRONT_AND_BACK;
 
+		if (face === gl.FRONT || face === gl.FRONT_AND_BACK) {
+			this._stencilFrontCompare = compareMode;
+		}
+		if (face === gl.BACK || face === gl.FRONT_AND_BACK) {
+			this._stencilBackCompare = compareMode;
+		}
+
 		gl.stencilFuncSeparate(face, mapCompareMode(gl, compareMode), this._stencilRef, this._stencilReadMask);
 		gl.stencilOpSeparate(
 			face,
@@ -563,9 +649,6 @@ export class Context3D extends EventDispatcher {
 			mapStencilAction(gl, actionOnBothPass)
 		);
 	}
-
-	private _stencilRef: number = 0;
-	private _stencilReadMask: number = 0xff;
 
 	public setStencilReferenceValue(
 		referenceValue: number,
@@ -576,7 +659,10 @@ export class Context3D extends EventDispatcher {
 		this._stencilReadMask = readMask & 0xff;
 		this._stencilWriteMask = writeMask & 0xff;
 		if (this._gl) {
-			this._gl.stencilMask(this._stencilWriteMask);
+			const gl = this._gl;
+			gl.stencilMask(this._stencilWriteMask);
+			gl.stencilFuncSeparate(gl.FRONT, mapCompareMode(gl, this._stencilFrontCompare), this._stencilRef, this._stencilReadMask);
+			gl.stencilFuncSeparate(gl.BACK, mapCompareMode(gl, this._stencilBackCompare), this._stencilRef, this._stencilReadMask);
 		}
 	}
 
@@ -598,8 +684,11 @@ export class Context3D extends EventDispatcher {
 		const glY = this._renderTarget ? (r.y | 0) : ((targetH - (r.y + r.height)) | 0);
 		gl.scissor(r.x | 0, glY, Math.max(0, r.width | 0), Math.max(0, r.height | 0));
 	}
-	public setRenderToTexture(		texture: TextureBase,
-		enableDepthAndStencil: boolean = false,		antiAlias: number = 0,
+
+	public setRenderToTexture(
+		texture: TextureBase,
+		enableDepthAndStencil: boolean = false,
+		antiAlias: number = 0,
 		surfaceSelector: number = 0,
 		colorOutputIndex: number = 0
 	): void {
@@ -719,9 +808,8 @@ export class Context3D extends EventDispatcher {
 		for (let i = 0; i < 8; i++) {
 			const loc = prog._attrLocs[i];
 			const binding = this._vertexBuffers[i];
-			if (loc < 0) continue;
-			if (!binding || !binding.buffer || !binding.buffer._buffer) {
-				gl.disableVertexAttribArray(loc);
+			if (loc < 0 || !binding || !binding.buffer || !binding.buffer._buffer) {
+				gl.disableVertexAttribArray(i);
 				continue;
 			}
 			gl.bindBuffer(gl.ARRAY_BUFFER, binding.buffer._buffer);
@@ -775,12 +863,13 @@ export class Context3D extends EventDispatcher {
 		const h = Math.min(destination.adaptee.height, this._renderTarget ? this._renderTargetHeight : this._backBufferHeight);
 		if (w <= 0 || h <= 0) return;
 
+		const flipY = !this._renderTarget;
+		const readY = flipY ? (this._backBufferHeight - h) : 0;
 		const raw = new Uint8Array(w * h * 4);
-		gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, raw);
+		gl.readPixels(0, readY, w, h, gl.RGBA, gl.UNSIGNED_BYTE, raw);
 
 		const dst = destination.adaptee.getDataInternal(true);
 		const dstW = destination.adaptee.width;
-		const flipY = !this._renderTarget;
 
 		for (let y = 0; y < h; y++) {
 			const srcY = flipY ? (h - 1 - y) : y;

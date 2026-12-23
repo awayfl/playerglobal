@@ -111,6 +111,9 @@ export class Program3D extends ASObject {
 		const prog = gl.createProgram();
 		gl.attachShader(prog, vs);
 		gl.attachShader(prog, fs);
+		for (let i = 0; i < 8; i++) {
+			gl.bindAttribLocation(prog, i, 'va' + i);
+		}
 		gl.linkProgram(prog);
 		gl.deleteShader(vs);
 		gl.deleteShader(fs);

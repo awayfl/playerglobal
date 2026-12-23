@@ -593,7 +593,15 @@ export class Stage extends DisplayObjectContainer {
 	 */
 	public get frameRate (): number {
 		return AVMStage.instance().frameRate;
-	}	public set frameRate (value: number) {		AVMStage.instance().frameRate = value;	}	/**	 * Returns the height of the monitor that will be used when going to full screen size, if that state	 * is entered immediately. If the user has multiple monitors, the monitor that's used is the
+	}
+
+	public set frameRate (value: number) {
+		AVMStage.instance().frameRate = value;
+	}
+
+	/**
+	 * Returns the height of the monitor that will be used when going to full screen size, if that state
+	 * is entered immediately. If the user has multiple monitors, the monitor that's used is the
 	 * monitor that most of the stage is on at the time.
 	 *
 	 *   Note: If the user has the opportunity to move the browser from one
@@ -803,7 +811,7 @@ export class Stage extends DisplayObjectContainer {
 			const vec = <any> vecClass.axConstruct([4, false]);
 			for (let i = 0; i < 4; i++) {
 				const s3d = stage3DClass.axConstruct([]);
-				(<any> s3d)._setIndex(i, this);
+				(<any> s3d)._setIndex(i);
 				vec.axSetNumericProperty(i, s3d);
 			}
 			this._stage3Ds = vec;
