@@ -227,28 +227,41 @@ export class BroadcastEventDispatchQueue {
 	 * The queues start off compact but can have null values if event targets are removed.
 	 * Periodically we compact them if too many null values exist.
 	 */
-	private _queues: Record<string,  Record<number, WeakRef<EventDispatcher>> | Record<number, EventDispatcher>> = {};
+	private _queues: Record<string, (WeakRef<EventDispatcher> | EventDispatcher | null)[]> = {};
 	private static _instance: BroadcastEventDispatchQueue;
 	public static getInstance(): BroadcastEventDispatchQueue {
 		return BroadcastEventDispatchQueue._instance
 			|| (BroadcastEventDispatchQueue._instance = new BroadcastEventDispatchQueue());
 	}
 
+	private _indexOf(queue: (WeakRef<EventDispatcher> | EventDispatcher | null)[], target: EventDispatcher): number {
+		for (let i = 0; i < queue.length; i++) {
+			let entry = queue[i];
+			if (USE_WEAK && entry)
+				entry = (<WeakRef<EventDispatcher>> entry).deref();
+			if (entry === target)
+				return i;
+		}
+		return -1;
+	}
+
 	add(type: string, target: EventDispatcher) {
 		// release || assert(Event.isBroadcastEventType(type), "Can only register broadcast events.");
 		const queue = this._queues[type] || (this._queues[type] = []);
 
-		if (queue[target.id])
+		if (this._indexOf(queue, target) >= 0)
 			return;
 
-		queue[target.id] = (USE_WEAK ? new self.WeakRef(target) : target);
+		queue.push(USE_WEAK ? new self.WeakRef(target) : target);
 	}
 
 	remove(type: string, target: EventDispatcher) {
 		//release || assert (Event.isBroadcastEventType(type), "Can only unregister broadcast events.");
 		const queue = this._queues[type];
 		release || assert(queue, 'There should already be a queue for this.');
-		delete queue[target.id];
+		const index = this._indexOf(queue, target);
+		if (index >= 0)
+			queue[index] = null;
 	}
 
 	dispatchEvent(event: Event) {
@@ -259,25 +272,46 @@ export class BroadcastEventDispatchQueue {
 		if (!queue)
 			return;
 
-		for (const key in queue) {
-			let target = queue[key];
-			if (USE_WEAK)
-				target = (<WeakRef<EventDispatcher>> target)?.deref();
+		// Read length once so listeners added mid-dispatch wait for the next broadcast.
+		const len = queue.length;
+		let nullCount = 0;
+		for (let i = 0; i < len; i++) {
+			const entry = queue[i];
+			if (entry === null) {
+				nullCount++;
+				continue;
+			}
+
+			const target = USE_WEAK
+				? (<WeakRef<EventDispatcher>> entry).deref()
+				: <EventDispatcher> entry;
 
 			if (target) {
 				const dispatchedEvent = new (<SecurityDomain> event.sec).flash.events.Event(
 					event.type, event.bubbles, event.cancelable
 				);
 				dispatchedEvent._isBroadcastEvent = event._isBroadcastEvent;
-				(<EventDispatcher> target).dispatchEvent(dispatchedEvent);
+				target.dispatchEvent(dispatchedEvent);
 			} else {
-				console.debug('[BroadcastEventDispatchQueue] Broadcast target was deleted by GC:', key);
-				delete queue[key];
+				console.debug('[BroadcastEventDispatchQueue] Broadcast target was deleted by GC:', i);
+				queue[i] = null;
+				nullCount++;
 			}
+		}
+
+		// Compact the queue if there are too many holes in it.
+		if (nullCount > 16 && nullCount > (len >> 1)) {
+			const compactedQueue = [];
+			for (let i = 0; i < queue.length; i++) {
+				if (queue[i]) {
+					compactedQueue.push(queue[i]);
+				}
+			}
+			this._queues[event._type] = compactedQueue;
 		}
 	}
 
 	getQueueLength(type: string) {
-		return this._queues[type] ? Object.getOwnPropertyNames(this._queues[type]).length : 0;
+		return this._queues[type] ? this._queues[type].length : 0;
 	}
 }
