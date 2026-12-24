@@ -92,7 +92,6 @@ export class Stage3D extends EventDispatcher {
 				this._entry.context3D = null;
 				this._entry.width = 0;
 				this._entry.height = 0;
-				this._syncLayout();
 			}
 			this.requestContext3D('auto', profile);
 		} else {

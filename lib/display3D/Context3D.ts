@@ -523,7 +523,9 @@ export class Context3D extends EventDispatcher {
 		if (away && away._vaoContext) away._vaoContext.unbindVertexArrays();
 
 		// Reset GL state so a recreated Context3D starts clean
-		gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+		const tc: any = away && away._texContext;
+		const rt: any = tc && tc._currentRT;
+		gl.bindFramebuffer(gl.FRAMEBUFFER, rt ? rt._framebuffer : null);
 		gl.bindBuffer(gl.ARRAY_BUFFER, null);
 		gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, null);
 		gl.useProgram(null);
@@ -559,7 +561,21 @@ export class Context3D extends EventDispatcher {
 			for (const k of states) {
 				if (away[k]) away[k].dirty = true;
 			}
-			if (away.__s3dStage) away.__s3dStage._lastScissorBox = null;
+			const sb: any = away.__s3dStage ? away.__s3dStage._lastScissorBox : null;
+			// Leave viewport, scissor and depth as AwayJS expects them
+			const vs: number[] = away._viewportState ? away._viewportState.values : null;
+			if (vs && vs[2] > 0 && vs[3] > 0) {
+				gl.viewport(vs[0], vs[1], vs[2], vs[3]);
+			} else if (!rt) {
+				gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight);
+			}
+			if (sb) {
+				const pr = rt ? 1 : (away._pixelRatio || 1);
+				gl.enable(gl.SCISSOR_TEST);
+				gl.scissor(sb.x * pr, sb.y * pr, sb.width * pr, sb.height * pr);
+			}
+			const ds: number[] = away._depthState ? away._depthState.values : null;
+			if (ds && !ds[0]) gl.disable(gl.DEPTH_TEST);
 		}
 
 		this._program = null;
