@@ -101,6 +101,7 @@ export class Stage3D extends EventDispatcher {
 		this._context3D = null;
 		if (recreate) {
 			if (this._entry) {
+				this._entry.context3D = null;
 				this._entry.width = 0;
 				this._entry.height = 0;
 				this._syncLayout();
@@ -115,12 +116,7 @@ export class Stage3D extends EventDispatcher {
 				}
 				this._entry = null;
 			}
-			if (this._canvas) {
-				if (this._canvas.parentNode) {
-					this._canvas.parentNode.removeChild(this._canvas);
-				}
-				this._canvas = null;
-			}
+			this._canvas = null;
 		}
 	}
 
@@ -150,34 +146,20 @@ export class Stage3D extends EventDispatcher {
 
 	private _createContextAsync(profile: string): void {
 		setTimeout(() => {
-			if (!this._canvas && typeof document !== 'undefined') {
-				this._canvas = document.createElement('canvas');
-				this._canvas.id = 'stage3d_' + this._index;
-				this._canvas.style.position = 'absolute';
-				this._canvas.style.pointerEvents = 'none';
-				this._canvas.style.visibility = 'hidden';
-				document.body.appendChild(this._canvas);
-			}
-
-			const opts: WebGLContextAttributes = {
-				alpha: true,
-				antialias: false,
-				depth: true,
-				stencil: true,
-				preserveDrawingBuffer: true,
-				premultipliedAlpha: true,
-			};
-
 			let gl: WebGLRenderingContext = null;
 			let isWebGL2 = false;
-			if (this._canvas) {
-				gl = this._canvas.getContext('webgl2', opts) as WebGLRenderingContext;
-				if (gl) {
-					isWebGL2 = true;
-				} else {
-					gl = (this._canvas.getContext('webgl', opts) ||
-						this._canvas.getContext('experimental-webgl', opts)) as WebGLRenderingContext;
-				}
+			let stage: any = null;
+			try {
+				stage = (<any> AVMStage.instance()).getAwayStageForStage3D();
+			} catch (_e) {
+				stage = null;
+			}
+			if (stage && stage.context) {
+				gl = stage.context.gl();
+				(gl as any).__awayCtx = stage.context;
+				(stage.context as any).__s3dStage = stage;
+				isWebGL2 = (typeof WebGL2RenderingContext !== 'undefined') && (gl instanceof WebGL2RenderingContext);
+				this._canvas = stage.container;
 			}
 
 			if (!gl) {
@@ -193,7 +175,9 @@ export class Stage3D extends EventDispatcher {
 
 			if (!this._entry) {
 				this._entry = {
-					canvas: this._canvas,
+					canvas: null,
+					context3D: ctx,
+					index: this._index,
 					x: this._x,
 					y: this._y,
 					width: 0,
@@ -205,6 +189,8 @@ export class Stage3D extends EventDispatcher {
 				} catch (_e) {
 					// ignore if no AVMStage
 				}
+			} else {
+				this._entry.context3D = ctx;
 			}
 
 			const evtCls = this.sec.system.getClass(Multiname.FromFQNString('flash.events.Event', NamespaceType.Public));

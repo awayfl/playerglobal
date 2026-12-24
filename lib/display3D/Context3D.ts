@@ -115,6 +115,9 @@ export class Context3D extends EventDispatcher {
 
 	private _colorMask: [boolean, boolean, boolean, boolean] = [true, true, true, true];
 	private _depthMask: boolean = true;
+	private _depthFunc: string = Context3DCompareMode.LESS;
+	private _stencilEnabled: boolean = false;
+	private _stencilOps: { [face: number]: [string, string, string] } = {};
 	private _cullFace: string = Context3DTriangleFace.NONE;
 	private _stencilRef: number = 0;
 	private _stencilReadMask: number = 0xff;
@@ -126,6 +129,15 @@ export class Context3D extends EventDispatcher {
 	private _renderTargetWidth: number = 0;
 	private _renderTargetHeight: number = 0;
 	private _resources: Set<{ dispose(): void }> = new Set();
+	private _s3dBlendSrc: number = -1;
+	private _s3dBlendDst: number = -1;
+
+	public _bbFbo: WebGLFramebuffer = null;
+	public _bbTex: WebGLTexture = null;
+	public _bbDepth: WebGLRenderbuffer = null;
+	public _bbAllocW: number = 0;
+	public _bbAllocH: number = 0;
+	public _bbPresented: boolean = false;
 
 	constructor() {
 		super();
@@ -158,6 +170,11 @@ export class Context3D extends EventDispatcher {
 		this._samplerStates = new Array(8).fill(null);
 		this._colorMask = [true, true, true, true];
 		this._depthMask = true;
+		this._depthFunc = Context3DCompareMode.LESS;
+		this._stencilEnabled = false;
+		this._stencilOps = {};
+		this._s3dBlendSrc = -1;
+		this._s3dBlendDst = -1;
 		this._cullFace = Context3DTriangleFace.NONE;
 		this._stencilRef = 0;
 		this._stencilReadMask = 0xff;
@@ -175,7 +192,8 @@ export class Context3D extends EventDispatcher {
 		this._maxBackBufferHeight = Math.min(4096, maxRb);
 
 		// Flash Stage3D uses CW front-facing triangles on backbuffer
-		gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+		this._allocBackBuffer(1, 1);
+		this._bindBackBuffer();
 		gl.frontFace(gl.CW);
 		gl.disable(gl.SCISSOR_TEST);
 		gl.disable(gl.CULL_FACE);
@@ -187,6 +205,7 @@ export class Context3D extends EventDispatcher {
 		gl.depthMask(true);
 		gl.enable(gl.BLEND);
 		gl.blendFunc(gl.ONE, gl.ZERO);
+		this._invalidateAwayBlend();
 	}
 
 	public get driverInfo(): string { return this._driverInfo; }
@@ -210,6 +229,8 @@ export class Context3D extends EventDispatcher {
 		_wantsBestResolution: boolean = false,
 		_wantsBestResolutionOnBrowserZoom: boolean = false
 	): void {
+		this._unbindVao();
+		if (!this._renderTarget && this._bbFbo) this._bindBackBuffer();
 		if (!this._gl || !this._canvas) return;
 		const w = Math.max(1, width | 0);
 		const h = Math.max(1, height | 0);
@@ -217,12 +238,10 @@ export class Context3D extends EventDispatcher {
 		this._backBufferHeight = h;
 		this._enableDepthAndStencil = !!enableDepthAndStencil;
 
-		if (this._canvas.width !== w || this._canvas.height !== h) {
-			this._canvas.width = w;
-			this._canvas.height = h;
-		}
+		this._allocBackBuffer(w, h);
 
 		if (!this._renderTarget) {
+			this._bindBackBuffer();
 			this._gl.viewport(0, 0, w, h);
 		}
 		if (this._stage3D && this._stage3D._onBackBufferConfigured) {
@@ -242,6 +261,8 @@ export class Context3D extends EventDispatcher {
 		stencil: number = 0,
 		mask: number = Context3DClearMask.ALL
 	): void {
+		this._unbindVao();
+		if (!this._renderTarget && this._bbFbo) this._bindBackBuffer();
 		const gl = this._gl;
 		if (!gl) return;
 
@@ -288,7 +309,178 @@ export class Context3D extends EventDispatcher {
 		if (this._renderTarget) {
 			this.setRenderToBackBuffer();
 		}
+		this._bbPresented = true;
 		this._gl.flush();
+	}
+
+	private _allocBackBuffer(w: number, h: number): void {
+		const gl = this._gl;
+		if (this._bbFbo && this._bbAllocW === w && this._bbAllocH === h) return;
+		if (!this._bbFbo) this._bbFbo = gl.createFramebuffer();
+		if (!this._bbTex) this._bbTex = gl.createTexture();
+		if (!this._bbDepth) this._bbDepth = gl.createRenderbuffer();
+		gl.bindTexture(gl.TEXTURE_2D, this._bbTex);
+		gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+		gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+		gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+		gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+		gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+		gl.bindRenderbuffer(gl.RENDERBUFFER, this._bbDepth);
+		gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_STENCIL, w, h);
+		gl.bindRenderbuffer(gl.RENDERBUFFER, null);
+		gl.bindFramebuffer(gl.FRAMEBUFFER, this._bbFbo);
+		gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this._bbTex, 0);
+		gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_STENCIL_ATTACHMENT, gl.RENDERBUFFER, this._bbDepth);
+		this._bbAllocW = w;
+		this._bbAllocH = h;
+	}
+
+	public _bindBackBuffer(): void {
+		this._gl.bindFramebuffer(this._gl.FRAMEBUFFER, this._bbFbo);
+		if (this._backBufferWidth > 0) {
+			this._gl.viewport(0, 0, this._backBufferWidth, this._backBufferHeight);
+		}
+		this._gl.frontFace(this._gl.CW);
+	}
+
+	private _restoreStage3DBlend(): void {
+		const gl = this._gl;
+		if (!gl || !(<any> gl).__awayCtx) return;
+		gl.enable(gl.BLEND);
+		gl.blendFunc(
+			this._s3dBlendSrc > 0 ? this._s3dBlendSrc : gl.ONE,
+			this._s3dBlendDst > 0 ? this._s3dBlendDst : gl.ZERO
+		);
+	}
+
+	private _invalidateAwayBlend(): void {
+		const away: any = this._gl && (<any> this._gl).__awayCtx;
+		const bs: any = away && away._blendState;
+		if (bs && bs.fixedValues) {
+			bs.fixedValues[0] = -1;
+			bs.dirty = true;
+		}
+	}
+
+	private _invalidateAwayProgram(): void {
+		const away: any = this._gl && (<any> this._gl).__awayCtx;
+		if (away) away._currentProgram = null;
+	}
+
+	// Re-apply Stage3D GL state after AwayJS draws on the shared context
+	private _applyStage3DState(): void {
+		const gl = this._gl;
+		if (!gl) return;
+		gl.enable(gl.DEPTH_TEST);
+		gl.depthFunc(mapCompareMode(gl, this._depthFunc));
+		gl.depthMask(this._depthMask);
+		if (this._cullFace === Context3DTriangleFace.NONE) {
+			gl.disable(gl.CULL_FACE);
+		} else {
+			gl.enable(gl.CULL_FACE);
+			gl.cullFace(this._cullFace === Context3DTriangleFace.FRONT ? gl.FRONT
+				: this._cullFace === Context3DTriangleFace.FRONT_AND_BACK ? gl.FRONT_AND_BACK : gl.BACK);
+		}
+		gl.frontFace(this._renderTarget ? gl.CCW : gl.CW);
+		gl.colorMask(this._colorMask[0], this._colorMask[1], this._colorMask[2], this._colorMask[3]);
+		if (this._stencilEnabled) gl.enable(gl.STENCIL_TEST); else gl.disable(gl.STENCIL_TEST);
+		gl.stencilMask(this._stencilWriteMask);
+		gl.stencilFuncSeparate(
+			gl.FRONT, mapCompareMode(gl, this._stencilFrontCompare), this._stencilRef, this._stencilReadMask
+		);
+		gl.stencilFuncSeparate(
+			gl.BACK, mapCompareMode(gl, this._stencilBackCompare), this._stencilRef, this._stencilReadMask
+		);
+		for (const f of [gl.FRONT, gl.BACK, gl.FRONT_AND_BACK]) {
+			const ops = this._stencilOps[f];
+			if (ops) {
+				gl.stencilOpSeparate(
+					f, mapStencilAction(gl, ops[0]), mapStencilAction(gl, ops[1]), mapStencilAction(gl, ops[2])
+				);
+			}
+		}
+		this._applyScissor();
+		this._restoreStage3DBlend();
+		if (!this._renderTarget && this._bbFbo) {
+			this._bindBackBuffer();
+		} else if (this._renderTarget) {
+			gl.viewport(0, 0, this._renderTargetWidth, this._renderTargetHeight);
+		}
+	}
+
+	// Restore AwayJS GL state before AwayJS draws, clears, or reads pixels
+	private _installAwayHooks(gl: any): void {
+		const away: any = gl.__awayCtx;
+		if (!away || away.__s3dHooked) return;
+		away.__s3dHooked = true;
+		const apply = () => this._applyAwayState(gl, away);
+		for (const name of ['drawVertices', 'drawIndices', 'clear', 'drawToBitmapImage2D']) {
+			const orig = away[name];
+			if (typeof orig !== 'function') continue;
+			away[name] = function (...args: any[]) {
+				apply();
+				return orig.apply(this, args);
+			};
+		}
+	}
+
+	private _applyAwayState(gl: any, away: any): void {
+		if (!gl || !away) return;
+		gl.__s3dAwayActive = true;
+		const tc = away._texContext;
+		const rt = tc && tc._currentRT;
+		gl.bindFramebuffer(gl.FRAMEBUFFER, rt ? rt._framebuffer : null);
+		const ds: number[] = away._depthState ? away._depthState.values : null;
+		if (ds) {
+			if (ds[0]) gl.enable(gl.DEPTH_TEST); else gl.disable(gl.DEPTH_TEST);
+			gl.depthMask(!!ds[1]);
+			if (ds[2]) gl.depthFunc(ds[2]);
+		}
+		const cs: number[] = away._cullState ? away._cullState.values : null;
+		if (cs) {
+			if (cs[0]) gl.enable(gl.CULL_FACE); else gl.disable(gl.CULL_FACE);
+			if (cs[1]) gl.cullFace(cs[1]);
+		}
+		gl.frontFace(gl.CCW);
+		const cm: boolean[] = away._colorMapState ? away._colorMapState.values : null;
+		if (cm) gl.colorMask(!!cm[0], !!cm[1], !!cm[2], !!cm[3]);
+		const ss: number[] = away._stencilState ? away._stencilState.values : null;
+		if (ss && ss[0]) gl.enable(gl.STENCIL_TEST); else gl.disable(gl.STENCIL_TEST);
+		const stage: any = away.__s3dStage;
+		const sb: any = stage ? stage._lastScissorBox : null;
+		if (sb) {
+			const pr = rt ? 1 : (away._pixelRatio || 1);
+			gl.enable(gl.SCISSOR_TEST);
+			gl.scissor(sb.x * pr, sb.y * pr, sb.width * pr, sb.height * pr);
+		} else {
+			gl.disable(gl.SCISSOR_TEST);
+		}
+		const bs: any = away._blendState;
+		if (bs && bs.fixedValues) {
+			bs.fixedValues[0] = -1;
+			bs.dirty = true;
+		}
+	}
+
+	// Unbind AwayJS VAO and restore Stage3D state on the shared context
+	public _unbindVao(): void {
+		const gl: any = this._gl;
+		if (!gl) return;
+		this._installAwayHooks(gl);
+		if (gl.__s3dAwayActive) this._applyStage3DState();
+		gl.__s3dAwayActive = false;
+		gl.enable(gl.DEPTH_TEST);
+		const away: any = gl.__awayCtx;
+		if (away) {
+			if (away._vaoContext) away._vaoContext._lastBoundedVao = null;
+			away._currentArrayBuffer = null;
+		}
+		if (gl.bindVertexArray) {
+			gl.bindVertexArray(null);
+		} else {
+			const ext = gl.getExtension('OES_vertex_array_object');
+			if (ext) ext.bindVertexArrayOES(null);
+		}
 	}
 
 	private _requireGL(): WebGLRenderingContext {
@@ -299,6 +491,8 @@ export class Context3D extends EventDispatcher {
 	}
 
 	public dispose(recreate: boolean = true): void {
+		this._unbindVao();
+		if (!this._renderTarget && this._bbFbo) this._bindBackBuffer();
 		if (!this._gl) return;
 		const gl = this._gl;
 
@@ -306,6 +500,16 @@ export class Context3D extends EventDispatcher {
 			this._resources.forEach((res) => res.dispose());
 			this._resources.clear();
 		}
+
+		if (this._bbFbo) gl.deleteFramebuffer(this._bbFbo);
+		if (this._bbTex) gl.deleteTexture(this._bbTex);
+		if (this._bbDepth) gl.deleteRenderbuffer(this._bbDepth);
+		this._bbFbo = null;
+		this._bbTex = null;
+		this._bbDepth = null;
+		this._bbAllocW = 0;
+		this._bbAllocH = 0;
+		this._bbPresented = false;
 
 		// Reset GL state so a recreated Context3D starts clean
 		gl.bindFramebuffer(gl.FRAMEBUFFER, null);
@@ -423,6 +627,7 @@ export class Context3D extends EventDispatcher {
 	}
 
 	public setProgram(program: Program3D): void {
+		this._invalidateAwayProgram();
 		this._program = program;
 		if (this._gl && program && program._program) {
 			this._gl.useProgram(program._program);
@@ -562,8 +767,13 @@ export class Context3D extends EventDispatcher {
 	public setBlendFactors(sourceFactor: string, destinationFactor: string): void {
 		const gl = this._gl;
 		if (!gl) return;
+		const src = mapBlendFactor(gl, sourceFactor);
+		const dst = mapBlendFactor(gl, destinationFactor);
 		gl.enable(gl.BLEND);
-		gl.blendFunc(mapBlendFactor(gl, sourceFactor), mapBlendFactor(gl, destinationFactor));
+		gl.blendFunc(src, dst);
+		this._s3dBlendSrc = src;
+		this._s3dBlendDst = dst;
+		this._invalidateAwayBlend();
 	}
 
 	public setColorMask(red: boolean, green: boolean, blue: boolean, alpha: boolean): void {
@@ -581,6 +791,7 @@ export class Context3D extends EventDispatcher {
 		this._depthMask = !!depthMask;
 		if (!gl) return;
 		gl.enable(gl.DEPTH_TEST);
+		this._depthFunc = passCompareMode;
 		gl.depthMask(this._depthMask);
 		gl.depthFunc(mapCompareMode(gl, passCompareMode));
 	}
@@ -628,6 +839,7 @@ export class Context3D extends EventDispatcher {
 			gl.enable(gl.STENCIL_TEST);
 		}
 
+		this._stencilEnabled = !isDefault;
 		const face = triangleFace === Context3DTriangleFace.FRONT
 			? gl.FRONT
 			: triangleFace === Context3DTriangleFace.BACK
@@ -648,6 +860,7 @@ export class Context3D extends EventDispatcher {
 			mapStencilAction(gl, actionOnDepthFail),
 			mapStencilAction(gl, actionOnBothPass)
 		);
+		this._stencilOps[face] = [actionOnDepthPassStencilFail, actionOnDepthFail, actionOnBothPass];
 	}
 
 	public setStencilReferenceValue(
@@ -703,6 +916,8 @@ export class Context3D extends EventDispatcher {
 		surfaceSelector: number = 0,
 		_colorOutputIndex: number = 0
 	): void {
+		this._unbindVao();
+		if (!this._renderTarget && this._bbFbo) this._bindBackBuffer();
 		const gl = this._gl;
 		if (!gl || !texture) return;
 		this._regenerateRenderTargetMipmaps(texture);
@@ -727,11 +942,13 @@ export class Context3D extends EventDispatcher {
 	}
 
 	public setRenderToBackBuffer(): void {
+		this._unbindVao();
+		if (!this._renderTarget && this._bbFbo) this._bindBackBuffer();
 		const gl = this._gl;
 		if (!gl) return;
 		this._regenerateRenderTargetMipmaps(null);
 		this._renderTarget = null;
-		gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+		this._bindBackBuffer();
 		gl.viewport(0, 0, this._backBufferWidth, this._backBufferHeight);
 		gl.frontFace(gl.CW);
 		if (this._scissorRect) this._applyScissor();
@@ -798,11 +1015,15 @@ export class Context3D extends EventDispatcher {
 		firstIndex: number = 0,
 		numTriangles: number = -1
 	): void {
+		this._unbindVao();
+		this._restoreStage3DBlend();
+		if (!this._renderTarget && this._bbFbo) this._bindBackBuffer();
 		const gl = this._gl;
 		const prog = this._program;
 		if (!gl || !prog || !prog._program || !indexBuffer || !indexBuffer._buffer) return;
 
 		gl.useProgram(prog._program);
+		this._invalidateAwayProgram();
 
 		if (prog._rttFlipYLoc !== null) {
 			gl.uniform1f(prog._rttFlipYLoc, this._renderTarget ? -1.0 : 1.0);
@@ -869,6 +1090,8 @@ export class Context3D extends EventDispatcher {
 	}
 
 	public drawToBitmapData(destination: BitmapData): void {
+		this._unbindVao();
+		if (!this._renderTarget && this._bbFbo) this._bindBackBuffer();
 		const gl = this._gl;
 		if (!gl || !destination || !destination.adaptee) return;
 		const w = Math.min(destination.adaptee.width, this._renderTarget ? this._renderTargetWidth : this._backBufferWidth);
