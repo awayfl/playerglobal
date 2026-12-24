@@ -64,7 +64,7 @@ export class Program3D extends ASObject {
 		const fPrec = fHigh && fHigh.precision ? 'highp' : 'mediump';
 
 		let vSrc = aglslParser.parse(vDesc, vPrec, false);
-		let fSrc = aglslParser.parse(fDesc, fPrec, false);
+		const fSrc = aglslParser.parse(fDesc, fPrec, false);
 
 		// Fix indirect vertex constant indexing (AGLSLParser emits vcarrr[...])
 		if (vDesc.hasindirect) {
