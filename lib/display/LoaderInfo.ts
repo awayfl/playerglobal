@@ -507,7 +507,9 @@ export class LoaderInfo extends EventDispatcher {
 	 *                       [Security](http://www.adobe.com/go/devnet_security_en).
 	 */
 	public get loader(): Loader {
-		return (this._loader instanceof Loader) ? this._loader : null;
+		// instanceof fails here because of the Loader/LoaderInfo circular import
+		const loaderClass = (<SecurityDomain> this.sec).flash.display.Loader.axClass;
+		return (this._loader && loaderClass.axIsType(this._loader)) ? <Loader> <any> this._loader : null;
 
 	}
 

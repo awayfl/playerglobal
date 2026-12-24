@@ -1,5 +1,5 @@
 import { Vector3D } from './Vector3D';
-import { ASObject } from '@awayfl/avm2';
+import { ASObject, Errors } from '@awayfl/avm2';
 import { notImplemented, release, somewhatImplemented } from '@awayfl/swf-loader';
 import { axCoerceString } from '@awayjs/graphics';
 import { Matrix3D as AwayMatrix3D } from '@awayjs/core';
@@ -13,6 +13,12 @@ import { SecurityDomain } from '../SecurityDomain';
   *  | 2  6 10  14 |
   *  | 3  7 11  15 |
   */
+
+const ORIENTATION_STYLE_ERROR = {
+	code: 2187,
+	message: 'Invalid orientation style %1.  Value must be one of \'Orientation3D.EULER_ANGLES\', '
+		+ '\'Orientation3D.AXIS_ANGLE\', or \'Orientation3D.QUATERNION\'.',
+};
 
 const transposeTransform = new Uint32Array([
 	0, 4, 8, 12, 1, 5, 9, 13, 2, 6, 10, 14, 3, 7, 11, 15
@@ -111,9 +117,48 @@ export class Matrix3D extends ASObject {
 	}
 
 	public recompose(components: Float64Vector, orientationStyle: string = 'eulerAngles'): boolean {
-		//this._adaptee.recompose()
+		if (!components)
+			this.sec.throwError('TypeError', Errors.NullPointerError, 'components');
+		if (orientationStyle == null)
+			this.sec.throwError('TypeError', Errors.NullPointerError, 'orientationStyle');
 		orientationStyle = axCoerceString(orientationStyle);
-		release || notImplemented('public flash.geom.Matrix3D::recompose'); return;
+		if (orientationStyle != 'eulerAngles' && orientationStyle != 'axisAngle' && orientationStyle != 'quaternion')
+			this.sec.throwError('Error', ORIENTATION_STYLE_ERROR, orientationStyle);
+		if (!components || components.length < 3) return false;
+		const c: any = components;
+		const t: any = c.axGetNumericProperty(0), r: any = c.axGetNumericProperty(1), sc: any = c.axGetNumericProperty(2);
+		const a = this._adaptee;
+		a.identity();
+		if (sc) a.appendScale(sc.x, sc.y, sc.z);
+		if (r) {
+			if (orientationStyle == 'quaternion') {
+				let x = r.x, y = r.y, z = r.z, w = r.w;
+				const n = Math.sqrt(x * x + y * y + z * z + w * w);
+				if (Math.abs(n - 1) >= 1e-5)
+					this.sec.throwError('ArgumentError', Errors.InvalidParamError);
+				x /= n; y /= n; z /= n; w /= n;
+				const m = a._rawData;
+				const sx = sc ? sc.x : 1, sy = sc ? sc.y : 1, sz = sc ? sc.z : 1;
+				const rot = [1 - 2 * (y * y + z * z), 2 * (x * y + w * z), 2 * (x * z - w * y),
+					2 * (x * y - w * z), 1 - 2 * (x * x + z * z), 2 * (y * z + w * x),
+					2 * (x * z + w * y), 2 * (y * z - w * x), 1 - 2 * (x * x + y * y)];
+				// column-major: column j scaled by scale[j]
+				m[0] = rot[0] * sx; m[1] = rot[1] * sx; m[2] = rot[2] * sx;
+				m[4] = rot[3] * sy; m[5] = rot[4] * sy; m[6] = rot[5] * sy;
+				m[8] = rot[6] * sz; m[9] = rot[7] * sz; m[10] = rot[8] * sz;
+			} else if (orientationStyle == 'axisAngle') {
+				a.appendRotation(r.w * 180 / Math.PI, r as any);
+			} else {
+				a.appendRotation(r.x * 180 / Math.PI, { x: 1, y: 0, z: 0 } as any);
+				a.appendRotation(r.y * 180 / Math.PI, { x: 0, y: 1, z: 0 } as any);
+				a.appendRotation(r.z * 180 / Math.PI, { x: 0, y: 0, z: 1 } as any);
+			}
+		}
+		if (t) {
+			const m = a._rawData;
+			m[12] = t.x; m[13] = t.y; m[14] = t.z;
+		}
+		return true;
 	}
 
 	public appendTranslation(x: number, y: number, z: number): void {
@@ -158,13 +203,14 @@ export class Matrix3D extends ASObject {
 			m21 = m[1], m22 = m[5], m23 = m[9 ], m24 = m[13],
 			m31 = m[2], m32 = m[6], m33 = m[10], m34 = m[14];
 
-		for (let i = 0; i < vin.length - 2; i += 3) {
+		const len = vin.length - 2;
+		for (let i = 0; i < len; i += 3) {
 			const x = vin.axGetNumericProperty(i),
 				y = vin.axGetNumericProperty(i + 1),
 				z = vin.axGetNumericProperty(i + 2);
-			vout.push(m11 * x + m12 * y + m13 * z + m14);
-			vout.push(m21 * x + m22 * y + m23 * z + m24);
-			vout.push(m31 * x + m32 * y + m33 * z + m34);
+			vout.axSetNumericProperty(i, m11 * x + m12 * y + m13 * z + m14);
+			vout.axSetNumericProperty(i + 1, m21 * x + m22 * y + m23 * z + m24);
+			vout.axSetNumericProperty(i + 2, m31 * x + m32 * y + m33 * z + m34);
 		}
 	}
 

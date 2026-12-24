@@ -11,7 +11,7 @@ export class EventDispatcherBase extends ASObject {
 	static axClass: typeof EventDispatcherBase & AXClass;
 
 	private _listenerObjects: Array<ListenerObject>;
-	private _t: any;
+	protected _t: any;
 
 	public toString(): string {
 		return '';
@@ -131,7 +131,7 @@ export class ListenerObject {
 			} else {
 				// its a new listener
 				if (this._listeners.length == 0 || priority == this._singlePriority) {
-					// same priority as existing listeners. just add it and return
+					if (this._listeners.length == 0) this._singlePriority = priority;
 					this._listeners.push(listener);
 					this.numListeners++;
 					return;

@@ -11,7 +11,7 @@ import { DisplayObjectContainer as AwayDisplayObjectContainer, MouseEvent as Mou
 import { Transform } from '../geom/Transform';
 import { Rectangle } from '../geom/Rectangle';
 import { SecurityDomain } from '../SecurityDomain';
-import { OrphanManager } from '@awayfl/avm2';
+import { OrphanManager , Multiname, NamespaceType } from '@awayfl/avm2';
 import { Loader as PlayerGlobalLoader } from './Loader';
 import { LoaderInfo, LoaderInfoCompleteQueue } from './LoaderInfo';
 import { Debug } from '@awayjs/core';
@@ -408,9 +408,7 @@ export class Stage extends DisplayObjectContainer {
 	}
 
 	public get browserZoomFactor (): number {
-		// @todo
-		Debug.throwPIR('playerglobals/display/Stage', 'get browserZoomFactor', '');
-		return 0;
+		return 1;
 	}
 
 	public get color(): number {
@@ -480,9 +478,7 @@ export class Stage extends DisplayObjectContainer {
 	}
 
 	public get contentsScaleFactor (): number {
-		// @todo
-		Debug.throwPIR('playerglobals/display/Stage', 'get contentsScaleFactor', '');
-		return 0;
+		return 1;
 	}
 
 	public get displayContextInfo (): string {
@@ -808,9 +804,18 @@ export class Stage extends DisplayObjectContainer {
 
 	}
 
-	public get stage3Ds (): AwayStage[] {
-		// @todo
-		Debug.throwPIR('playerglobals/display/Stage', 'get stage3Ds', '');
+	public get stage3Ds (): any {
+		if (!this._stage3Ds || !this._stage3Ds.length) {
+			const stage3DClass = this.sec.system.getClass(Multiname.FromFQNString('flash.display.Stage3D', NamespaceType.Public));
+			const vecClass = this.sec.applyType(<any> this.sec.ObjectVector.axClass, [stage3DClass]);
+			const vec = <any> vecClass.axConstruct([4, false]);
+			for (let i = 0; i < 4; i++) {
+				const s3d = stage3DClass.axConstruct([]);
+				(<any> s3d)._setIndex(i);
+				vec.axSetNumericProperty(i, s3d);
+			}
+			this._stage3Ds = vec;
+		}
 		return this._stage3Ds;
 	}
 
