@@ -5,6 +5,7 @@ import { Point } from '../geom/Point';
 import { Matrix } from '../geom/Matrix';
 import { ColorTransform } from '../geom/ColorTransform';
 import { BitmapFilter } from '../filters/BitmapFilter';
+import { ShaderFilter, ShaderFilterSnapshot } from '../filters/ShaderFilter';
 import { IBitmapDrawable } from './IBitmapDrawable';
 import { SceneImage2D } from '@awayjs/scene';
 
@@ -230,6 +231,10 @@ export class BitmapData extends ASObject implements IBitmapDrawable, IAssetAdapt
 		destPoint: Point,
 		filter: BitmapFilter
 	): void {
+		if ((<SecurityDomain> this.sec).flash.filters.ShaderFilter.axIsType(filter)) {
+			(<ShaderFilter> filter)._applyToBitmapData(sourceBitmap, sourceRect, this, destPoint);
+			return;
+		}
 
 		if (this._adaptee.applyFilter(
 			sourceBitmap.adaptee,
@@ -302,6 +307,51 @@ export class BitmapData extends ASObject implements IBitmapDrawable, IAssetAdapt
 		clipRect: Rectangle = null,
 		smoothing: boolean = false
 	) {
+		const snaps: ShaderFilterSnapshot[] = source && source._shaderFilterSnapshots;
+		if (snaps && snaps.length > 0) {
+			const sec = this.sec as SecurityDomain;
+			let curBmp: BitmapData = null;
+			let ownsCur = false;
+			// Fast path for Bitmap with no other filters: read its BitmapData directly.
+			if (sec.flash.display.BitmapData.axIsType(source.bitmapData) && (!source.adaptee.filters || source.adaptee.filters.length === 0)) {
+				curBmp = source.bitmapData;
+			} else {
+				const w = Math.max(1, Math.ceil(source.width || this.width));
+				const h = Math.max(1, Math.ceil(source.height || this.height));
+				curBmp = new sec.flash.display.BitmapData(w, h, true, 0);
+				curBmp.adaptee.draw(source.adaptee);
+				ownsCur = true;
+			}
+			let totalOffX = 0;
+			let totalOffY = 0;
+			for (let i = 0; i < snaps.length; i++) {
+				const res = ShaderFilter.applySnapshot(sec, snaps[i], curBmp);
+				if (ownsCur) curBmp.dispose();
+				curBmp = res.bitmap;
+				ownsCur = true;
+				totalOffX += res.offsetX;
+				totalOffY += res.offsetY;
+			}
+			let drawMat = matrix ? matrix.adaptee.clone() : null;
+			if (totalOffX !== 0 || totalOffY !== 0) {
+				if (drawMat) {
+					drawMat.tx += drawMat.a * totalOffX + drawMat.c * totalOffY;
+					drawMat.ty += drawMat.b * totalOffX + drawMat.d * totalOffY;
+				} else {
+					drawMat = new sec.flash.geom.Matrix(1, 0, 0, 1, totalOffX, totalOffY).adaptee;
+				}
+			}
+			this._adaptee.draw(
+				curBmp.adaptee,
+				drawMat,
+				colorTransform?.adaptee,
+				blendMode,
+				clipRect?.adaptee,
+				smoothing
+			);
+			if (ownsCur) curBmp.dispose();
+			return;
+		}
 		this._adaptee.draw(
 			source.adaptee,
 			matrix?.adaptee,
@@ -324,8 +374,22 @@ export class BitmapData extends ASObject implements IBitmapDrawable, IAssetAdapt
 	}
 
 	public generateFilterRect(sourceRect: Rectangle, filter: BitmapFilter): Rectangle {
-		Debug.throwPIR('playerglobals/display/BitmapData', 'generateFilterRect', '');
-		return null;
+		const sec = <SecurityDomain> this.sec;
+		const x = sourceRect ? sourceRect.x : 0;
+		const y = sourceRect ? sourceRect.y : 0;
+		const w = sourceRect ? sourceRect.width : 0;
+		const h = sourceRect ? sourceRect.height : 0;
+		if (filter && sec.flash.filters.ShaderFilter.axIsType(filter)) {
+			const ext = (<ShaderFilter> filter)._getExtensions();
+			return new sec.flash.geom.Rectangle(x - ext[0], y - ext[1], w + ext[0] + ext[2], h + ext[1] + ext[3]);
+		}
+		const anyF: any = filter;
+		if (anyF && (typeof anyF.blurX === 'number' || typeof anyF.blurY === 'number')) {
+			const bx = Math.ceil(Math.max(0, anyF.blurX || 0));
+			const by = Math.ceil(Math.max(0, anyF.blurY || 0));
+			return new sec.flash.geom.Rectangle(x - bx, y - by, w + bx * 2, h + by * 2);
+		}
+		return new sec.flash.geom.Rectangle(x, y, w, h);
 	}
 
 	public getColorBoundsRect(mask: number, color: number, findColor: boolean): Rectangle {
