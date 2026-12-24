@@ -662,11 +662,17 @@ export class Loader extends DisplayObjectContainer implements ILoader {
 			this._contentLoaderInfo._setApplicationDomain(this._loaderContext.applicationDomain);
 			this._contentLoaderInfo.source = <any> bytes;
 
+			// pick the parser from the file signature, as load() does from the extension
+			this._isImage = (u8[0] === 0xff && u8[1] === 0xd8 && u8[2] === 0xff) ||
+				(u8[0] === 0x89 && u8[1] === 0x50 && u8[2] === 0x4e && u8[3] === 0x47) ||
+				(u8[0] === 0x47 && u8[1] === 0x49 && u8[2] === 0x46);
+
 			(<LoaderContainer> this._adaptee).loadData(
-				u8,
+				// Image2DParser accepts ArrayBuffer, not Uint8Array
+				this._isImage ? u8.buffer.slice(u8.byteOffset, u8.byteOffset + u8.byteLength) : u8,
 				null,
 				null,
-				new SWFParser(this._factory));
+				this._isImage ? new Image2DParser(this._factory) : new SWFParser(this._factory));
 
 			/*
 			this.adaptee.addEventListener(URLLoaderEvent.LOAD_ERROR, (event: URLLoaderEvent)=>{

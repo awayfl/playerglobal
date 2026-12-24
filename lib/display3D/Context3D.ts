@@ -705,6 +705,7 @@ export class Context3D extends EventDispatcher {
 	): void {
 		const gl = this._gl;
 		if (!gl || !texture) return;
+		this._regenerateRenderTargetMipmaps(texture);
 		this._renderTarget = texture;
 		this._renderTargetWidth = texture._width;
 		this._renderTargetHeight = texture._height;
@@ -715,9 +716,20 @@ export class Context3D extends EventDispatcher {
 		if (this._scissorRect) this._applyScissor();
 	}
 
+	// Flash regenerates mipmaps of a render target when it stops being rendered to
+	private _regenerateRenderTargetMipmaps(next: TextureBase): void {
+		const prev: any = this._renderTarget;
+		if (prev && prev !== next && prev._hasMipmaps && prev._optimizeForRenderToTexture && prev._glTexture) {
+			const gl = this._gl;
+			gl.bindTexture(prev._target, prev._glTexture);
+			gl.generateMipmap(prev._target);
+		}
+	}
+
 	public setRenderToBackBuffer(): void {
 		const gl = this._gl;
 		if (!gl) return;
+		this._regenerateRenderTargetMipmaps(null);
 		this._renderTarget = null;
 		gl.bindFramebuffer(gl.FRAMEBUFFER, null);
 		gl.viewport(0, 0, this._backBufferWidth, this._backBufferHeight);
@@ -876,6 +888,10 @@ export class Context3D extends EventDispatcher {
 			const srcRow = srcY * w * 4;
 			const dstRow = y * dstW * 4;
 			dst.set(raw.subarray(srcRow, srcRow + w * 4), dstRow);
+		}
+		// an opaque destination always has alpha 255
+		if (!destination.transparent) {
+			for (let i = 3; i < dst.length; i += 4) dst[i] = 0xff;
 		}
 		destination.adaptee.invalidateGPU();
 	}

@@ -11,7 +11,7 @@ export class EventDispatcherBase extends ASObject {
 	static axClass: typeof EventDispatcherBase & AXClass;
 
 	private _listenerObjects: Array<ListenerObject>;
-	private _t: any;
+	protected _t: any;
 
 	public toString(): string {
 		return '';

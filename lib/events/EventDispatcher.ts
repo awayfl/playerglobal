@@ -59,7 +59,12 @@ export class EventDispatcher extends EventDispatcherBase {
 
 	}
 
-	public dispatchEvent(event: Event, comesFromAway: boolean = false): boolean {
+	public dispatchEvent(event: Event, comesFromAway: boolean = false, fromBubble: boolean = false): boolean {
+		// a new dispatch retargets the event; bubbling and AwayJS mouse events keep their target
+		const resetTarget = !comesFromAway && !fromBubble;
+		const prevTarget = event.target;
+		if (resetTarget)
+			event.target = this._t;
 		(<any>event).currentTarget = this;
 		if (event.type == 'enterFrame') {//} || event.type=="scroll"){
 			(<any>event).target = this;
@@ -71,9 +76,12 @@ export class EventDispatcher extends EventDispatcherBase {
 		// for all other events, we want to bubble them up here:
 		if (!comesFromAway && event.bubbles && EventDispatcher.eventsThatBubbleInAwayJS.indexOf(event.type) == -1) {
 			if ((<any> this).adaptee && (<any> this).adaptee.parent) {
-				(<any> this).adaptee.parent.adapter.dispatchEvent(event);
+				(<any> this).adaptee.parent.adapter.dispatchEvent(event, false, true);
 			}
 		}
+		// nested redispatch restores the target of the enclosing dispatch
+		if (resetTarget && prevTarget)
+			event.target = prevTarget;
 		return returnVal;
 	}
 
