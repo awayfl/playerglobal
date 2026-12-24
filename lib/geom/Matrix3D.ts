@@ -1,5 +1,5 @@
 import { Vector3D } from './Vector3D';
-import { ASObject } from '@awayfl/avm2';
+import { ASObject, Errors } from '@awayfl/avm2';
 import { notImplemented, release, somewhatImplemented } from '@awayfl/swf-loader';
 import { axCoerceString } from '@awayjs/graphics';
 import { Matrix3D as AwayMatrix3D } from '@awayjs/core';
@@ -117,6 +117,10 @@ export class Matrix3D extends ASObject {
 	}
 
 	public recompose(components: Float64Vector, orientationStyle: string = 'eulerAngles'): boolean {
+		if (!components)
+			this.sec.throwError('TypeError', Errors.NullPointerError, 'components');
+		if (orientationStyle == null)
+			this.sec.throwError('TypeError', Errors.NullPointerError, 'orientationStyle');
 		orientationStyle = axCoerceString(orientationStyle);
 		if (orientationStyle != 'eulerAngles' && orientationStyle != 'axisAngle' && orientationStyle != 'quaternion')
 			this.sec.throwError('Error', ORIENTATION_STYLE_ERROR, orientationStyle);
@@ -129,8 +133,9 @@ export class Matrix3D extends ASObject {
 		if (r) {
 			if (orientationStyle == 'quaternion') {
 				let x = r.x, y = r.y, z = r.z, w = r.w;
-				if (w == 0 && x == 0 && y == 0 && z == 0) { w = 1; }
 				const n = Math.sqrt(x * x + y * y + z * z + w * w);
+				if (Math.abs(n - 1) >= 1e-5)
+					this.sec.throwError('ArgumentError', Errors.InvalidParamError);
 				x /= n; y /= n; z /= n; w /= n;
 				const m = a._rawData;
 				const sx = sc ? sc.x : 1, sy = sc ? sc.y : 1, sz = sc ? sc.z : 1;
