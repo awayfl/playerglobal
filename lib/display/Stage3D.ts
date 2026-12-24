@@ -53,7 +53,6 @@ export class Stage3D extends EventDispatcher {
 		this._x = +value;
 		if (this._entry) {
 			this._entry.x = this._x;
-			this._syncLayout();
 		}
 	}
 
@@ -65,7 +64,6 @@ export class Stage3D extends EventDispatcher {
 		this._y = +value;
 		if (this._entry) {
 			this._entry.y = this._y;
-			this._syncLayout();
 		}
 	}
 
@@ -77,15 +75,6 @@ export class Stage3D extends EventDispatcher {
 		this._visible = !!value;
 		if (this._entry) {
 			this._entry.visible = this._visible;
-			this._syncLayout();
-		}
-	}
-
-	private _syncLayout(): void {
-		try {
-			(<any> AVMStage.instance()).updateStage3DLayout();
-		} catch (_e) {
-			// AVMStage may not be initialized in unit tests
 		}
 	}
 
@@ -93,7 +82,6 @@ export class Stage3D extends EventDispatcher {
 		if (this._entry) {
 			this._entry.width = width;
 			this._entry.height = height;
-			this._syncLayout();
 		}
 	}
 
@@ -175,7 +163,6 @@ export class Stage3D extends EventDispatcher {
 
 			if (!this._entry) {
 				this._entry = {
-					canvas: null,
 					context3D: ctx,
 					index: this._index,
 					x: this._x,

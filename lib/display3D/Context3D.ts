@@ -230,7 +230,7 @@ export class Context3D extends EventDispatcher {
 		_wantsBestResolutionOnBrowserZoom: boolean = false
 	): void {
 		this._unbindVao();
-		if (!this._renderTarget && this._bbFbo) this._bindBackBuffer();
+		this._bindActiveTarget();
 		if (!this._gl || !this._canvas) return;
 		const w = Math.max(1, width | 0);
 		const h = Math.max(1, height | 0);
@@ -240,10 +240,7 @@ export class Context3D extends EventDispatcher {
 
 		this._allocBackBuffer(w, h);
 
-		if (!this._renderTarget) {
-			this._bindBackBuffer();
-			this._gl.viewport(0, 0, w, h);
-		}
+		this._bindActiveTarget();
 		if (this._stage3D && this._stage3D._onBackBufferConfigured) {
 			this._stage3D._onBackBufferConfigured(w, h);
 		}
@@ -262,7 +259,7 @@ export class Context3D extends EventDispatcher {
 		mask: number = Context3DClearMask.ALL
 	): void {
 		this._unbindVao();
-		if (!this._renderTarget && this._bbFbo) this._bindBackBuffer();
+		this._bindActiveTarget();
 		const gl = this._gl;
 		if (!gl) return;
 
@@ -343,13 +340,27 @@ export class Context3D extends EventDispatcher {
 		this._gl.frontFace(this._gl.CW);
 	}
 
+	private _bindActiveTarget(): void {
+		const gl = this._gl;
+		if (!gl) return;
+		if (this._renderTarget) {
+			if (this._renderTarget._fbo) {
+				gl.bindFramebuffer(gl.FRAMEBUFFER, this._renderTarget._fbo);
+			}
+			gl.viewport(0, 0, this._renderTargetWidth, this._renderTargetHeight);
+			gl.frontFace(gl.CCW);
+		} else if (this._bbFbo) {
+			this._bindBackBuffer();
+		}
+	}
+
 	private _restoreStage3DBlend(): void {
 		const gl = this._gl;
 		if (!gl || !(<any> gl).__awayCtx) return;
 		gl.enable(gl.BLEND);
 		gl.blendFunc(
-			this._s3dBlendSrc > 0 ? this._s3dBlendSrc : gl.ONE,
-			this._s3dBlendDst > 0 ? this._s3dBlendDst : gl.ZERO
+			this._s3dBlendSrc >= 0 ? this._s3dBlendSrc : gl.ONE,
+			this._s3dBlendDst >= 0 ? this._s3dBlendDst : gl.ZERO
 		);
 	}
 
@@ -401,11 +412,7 @@ export class Context3D extends EventDispatcher {
 		}
 		this._applyScissor();
 		this._restoreStage3DBlend();
-		if (!this._renderTarget && this._bbFbo) {
-			this._bindBackBuffer();
-		} else if (this._renderTarget) {
-			gl.viewport(0, 0, this._renderTargetWidth, this._renderTargetHeight);
-		}
+		this._bindActiveTarget();
 	}
 
 	// Restore AwayJS GL state before AwayJS draws, clears, or reads pixels
@@ -492,7 +499,7 @@ export class Context3D extends EventDispatcher {
 
 	public dispose(recreate: boolean = true): void {
 		this._unbindVao();
-		if (!this._renderTarget && this._bbFbo) this._bindBackBuffer();
+		this._bindActiveTarget();
 		if (!this._gl) return;
 		const gl = this._gl;
 
@@ -511,6 +518,10 @@ export class Context3D extends EventDispatcher {
 		this._bbAllocH = 0;
 		this._bbPresented = false;
 
+		// Unbind any active AwayJS VAO before resetting shared GL state
+		const away: any = (<any> gl).__awayCtx;
+		if (away && away._vaoContext) away._vaoContext.unbindVertexArrays();
+
 		// Reset GL state so a recreated Context3D starts clean
 		gl.bindFramebuffer(gl.FRAMEBUFFER, null);
 		gl.bindBuffer(gl.ARRAY_BUFFER, null);
@@ -522,6 +533,8 @@ export class Context3D extends EventDispatcher {
 			gl.bindTexture(gl.TEXTURE_2D, null);
 			gl.bindTexture(gl.TEXTURE_CUBE_MAP, null);
 		}
+		gl.activeTexture(gl.TEXTURE0);
+		gl.frontFace(gl.CCW);
 		gl.disable(gl.SCISSOR_TEST);
 		gl.disable(gl.CULL_FACE);
 		gl.disable(gl.STENCIL_TEST);
@@ -530,6 +543,24 @@ export class Context3D extends EventDispatcher {
 		gl.stencilMask(0xff);
 		gl.stencilFuncSeparate(gl.FRONT_AND_BACK, gl.ALWAYS, 0, 0xff);
 		gl.stencilOpSeparate(gl.FRONT_AND_BACK, gl.KEEP, gl.KEEP, gl.KEEP);
+
+		if (away) {
+			(<any> gl).__s3dAwayActive = true;
+			away._currentProgram = null;
+			away._lastBoundedIndexBuffer = null;
+			away._currentArrayBuffer = null;
+			if (away._texContext) away._texContext._lastBoundedTexture = null;
+			const bs: any = away._blendState;
+			if (bs && bs.fixedValues) bs.fixedValues[0] = -1;
+			const states = [
+				'_clearColorState', '_viewportState', '_blendState',
+				'_colorMapState', '_depthState', '_stencilState', '_cullState',
+			];
+			for (const k of states) {
+				if (away[k]) away[k].dirty = true;
+			}
+			if (away.__s3dStage) away.__s3dStage._lastScissorBox = null;
+		}
 
 		this._program = null;
 		this._renderTarget = null;
@@ -917,7 +948,7 @@ export class Context3D extends EventDispatcher {
 		_colorOutputIndex: number = 0
 	): void {
 		this._unbindVao();
-		if (!this._renderTarget && this._bbFbo) this._bindBackBuffer();
+		this._bindActiveTarget();
 		const gl = this._gl;
 		if (!gl || !texture) return;
 		this._regenerateRenderTargetMipmaps(texture);
@@ -943,7 +974,7 @@ export class Context3D extends EventDispatcher {
 
 	public setRenderToBackBuffer(): void {
 		this._unbindVao();
-		if (!this._renderTarget && this._bbFbo) this._bindBackBuffer();
+		this._bindActiveTarget();
 		const gl = this._gl;
 		if (!gl) return;
 		this._regenerateRenderTargetMipmaps(null);
@@ -1017,7 +1048,7 @@ export class Context3D extends EventDispatcher {
 	): void {
 		this._unbindVao();
 		this._restoreStage3DBlend();
-		if (!this._renderTarget && this._bbFbo) this._bindBackBuffer();
+		this._bindActiveTarget();
 		const gl = this._gl;
 		const prog = this._program;
 		if (!gl || !prog || !prog._program || !indexBuffer || !indexBuffer._buffer) return;
@@ -1091,7 +1122,7 @@ export class Context3D extends EventDispatcher {
 
 	public drawToBitmapData(destination: BitmapData): void {
 		this._unbindVao();
-		if (!this._renderTarget && this._bbFbo) this._bindBackBuffer();
+		this._bindActiveTarget();
 		const gl = this._gl;
 		if (!gl || !destination || !destination.adaptee) return;
 		const w = Math.min(destination.adaptee.width, this._renderTarget ? this._renderTargetWidth : this._backBufferWidth);
