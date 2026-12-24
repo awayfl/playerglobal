@@ -14,6 +14,12 @@ import { SecurityDomain } from '../SecurityDomain';
   *  | 3  7 11  15 |
   */
 
+const ORIENTATION_STYLE_ERROR = {
+	code: 2187,
+	message: 'Invalid orientation style %1.  Value must be one of \'Orientation3D.EULER_ANGLES\', '
+		+ '\'Orientation3D.AXIS_ANGLE\', or \'Orientation3D.QUATERNION\'.',
+};
+
 const transposeTransform = new Uint32Array([
 	0, 4, 8, 12, 1, 5, 9, 13, 2, 6, 10, 14, 3, 7, 11, 15
 ]);
@@ -112,6 +118,8 @@ export class Matrix3D extends ASObject {
 
 	public recompose(components: Float64Vector, orientationStyle: string = 'eulerAngles'): boolean {
 		orientationStyle = axCoerceString(orientationStyle);
+		if (orientationStyle != 'eulerAngles' && orientationStyle != 'axisAngle' && orientationStyle != 'quaternion')
+			this.sec.throwError('Error', ORIENTATION_STYLE_ERROR, orientationStyle);
 		if (!components || components.length < 3) return false;
 		const c: any = components;
 		const t: any = c.axGetNumericProperty(0), r: any = c.axGetNumericProperty(1), sc: any = c.axGetNumericProperty(2);
@@ -120,8 +128,7 @@ export class Matrix3D extends ASObject {
 		if (sc) a.appendScale(sc.x, sc.y, sc.z);
 		if (r) {
 			if (orientationStyle == 'quaternion') {
-				const q = c.axGetNumericProperty(1);
-				let x = q.x, y = q.y, z = q.z, w = q.w;
+				let x = r.x, y = r.y, z = r.z, w = r.w;
 				if (w == 0 && x == 0 && y == 0 && z == 0) { w = 1; }
 				const n = Math.sqrt(x * x + y * y + z * z + w * w);
 				x /= n; y /= n; z /= n; w /= n;
@@ -137,9 +144,9 @@ export class Matrix3D extends ASObject {
 			} else if (orientationStyle == 'axisAngle') {
 				a.appendRotation(r.w * 180 / Math.PI, r as any);
 			} else {
-				a.appendRotation(r.x * 180 / Math.PI, {x: 1, y: 0, z: 0} as any);
-				a.appendRotation(r.y * 180 / Math.PI, {x: 0, y: 1, z: 0} as any);
-				a.appendRotation(r.z * 180 / Math.PI, {x: 0, y: 0, z: 1} as any);
+				a.appendRotation(r.x * 180 / Math.PI, { x: 1, y: 0, z: 0 } as any);
+				a.appendRotation(r.y * 180 / Math.PI, { x: 0, y: 1, z: 0 } as any);
+				a.appendRotation(r.z * 180 / Math.PI, { x: 0, y: 0, z: 1 } as any);
 			}
 		}
 		if (t) {
