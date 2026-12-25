@@ -13,6 +13,18 @@ import { IBitmapDataOwner } from './IBitmapDataOwner';
 import { ASObject, ByteArray, Uint32Vector, GenericVector, ASArray } from '@awayfl/avm2';
 import { SecurityDomain } from '../SecurityDomain';
 
+function flushOpenShaderFills(source: any): void {
+	if (!source)
+		return;
+	const g = source.graphics;
+	if (g && typeof g._flushOpenShaderFill === 'function')
+		g._flushOpenShaderFill();
+	if (typeof source.numChildren === 'number' && typeof source.getChildAt === 'function') {
+		for (let i = 0; i < source.numChildren; i++)
+			flushOpenShaderFills(source.getChildAt(i));
+	}
+}
+
 const ALER_TABLE: StringMap<boolean> = {};
 const ALERT_ONCE = (id: string, message: string) => {
 	if (ALER_TABLE[id]) return;
@@ -85,14 +97,9 @@ function displacementGrowth(filter: any): number[] {
 		for (let x = 0; x < w; x++) {
 			const px = map.getPixel32(x, y) >>> 0;
 			const a = (px >>> 24) & 0xff;
-			let r = (px >>> 16) & 0xff;
-			let g = (px >>> 8) & 0xff;
-			let b = px & 0xff;
-			if (a !== 0 && a !== 255) {
-				r = Math.min(255, Math.round(r * 255 / a));
-				g = Math.min(255, Math.round(g * 255 / a));
-				b = Math.min(255, Math.round(b * 255 / a));
-			}
+			const r = (px >>> 16) & 0xff;
+			const g = (px >>> 8) & 0xff;
+			const b = px & 0xff;
 			const al = a;
 			devX = Math.max(devX, channelDeviation(cx, r, g, b, al));
 			devY = Math.max(devY, channelDeviation(cy, r, g, b, al));
@@ -405,6 +412,7 @@ export class BitmapData extends ASObject implements IBitmapDrawable, IAssetAdapt
 		clipRect: Rectangle = null,
 		smoothing: boolean = false
 	) {
+		flushOpenShaderFills(source);
 		const snaps: ShaderFilterSnapshot[] = source && source._shaderFilterSnapshots;
 		if (snaps && snaps.length > 0) {
 			const sec = this.sec as SecurityDomain;
@@ -512,10 +520,14 @@ export class BitmapData extends ASObject implements IBitmapDrawable, IAssetAdapt
 			left = right = glowGrowth(f.blurX, f.quality);
 			top = bottom = glowGrowth(f.blurY, f.quality);
 			clip = !!f.inner;
-		} else if (filter && (filters.DropShadowFilter.axIsType(filter) || filters.GradientGlowFilter.axIsType(filter))) {
+		} else if (filter && filters.DropShadowFilter.axIsType(filter)) {
 			const m = offsetMargins(f.blurX, f.blurY, f.quality, f.angle, f.distance, false);
 			left = m[0]; top = m[1]; right = m[2]; bottom = m[3];
 			clip = !!f.inner;
+		} else if (filter && filters.GradientGlowFilter.axIsType(filter)) {
+			const m = offsetMargins(f.blurX, f.blurY, f.quality, f.angle, f.distance, false);
+			left = m[0]; top = m[1]; right = m[2]; bottom = m[3];
+			clip = f.type === 'inner';
 		} else if (filter && (filters.BevelFilter.axIsType(filter) || filters.GradientBevelFilter.axIsType(filter))) {
 			const m = offsetMargins(f.blurX, f.blurY, f.quality, f.angle, f.distance, true);
 			left = m[0]; top = m[1]; right = m[2]; bottom = m[3];

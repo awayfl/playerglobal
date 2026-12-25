@@ -19,6 +19,8 @@ export interface PBJEvalOptions {
 	height: number;
 	offsetX?: number;
 	offsetY?: number;
+	// Optional inverse affine map from local pixel center to shader coord: [a, b, c, d, tx, ty].
+	coordTransform?: number[];
 	// true for ShaderJob (clamp OOB to edge), false for ShaderFilter (transparent black OOB).
 	clampOOB: boolean;
 	samplers: (PBJSampler | null)[];
@@ -249,8 +251,17 @@ export function evaluatePBJ(program: PBJProgram, opts: PBJEvalOptions): Float32A
 			fRegs.set(baseF);
 			iRegs.set(baseI);
 			if (outCoord) {
-				fRegs[outCoordBase + ocX] = px + offsetX + 0.5;
-				fRegs[outCoordBase + ocY] = coordY;
+				let cx = px + offsetX + 0.5;
+				let cy = coordY;
+				const ct = opts.coordTransform;
+				if (ct) {
+					const tx = ct[0] * cx + ct[2] * cy + ct[4];
+					const ty = ct[1] * cx + ct[3] * cy + ct[5];
+					cx = tx;
+					cy = ty;
+				}
+				fRegs[outCoordBase + ocX] = cx;
+				fRegs[outCoordBase + ocY] = cy;
 			}
 
 			let pc = 0;
