@@ -1,6 +1,6 @@
 import { ASObject, ByteArray, Errors } from '@awayfl/avm2';
 import { SecurityDomain } from '../SecurityDomain';
-import { parsePBJ, PBJParseError, PBJProgram, pbjTypeName } from './pixelbender/PBJParser';
+import { parsePBJ, PBJProgram, pbjTypeName } from './pixelbender/PBJParser';
 import { ShaderInput } from './ShaderInput';
 import { ShaderParameter } from './ShaderParameter';
 

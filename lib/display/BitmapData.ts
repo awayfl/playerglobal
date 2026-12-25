@@ -20,6 +20,104 @@ const ALERT_ONCE = (id: string, message: string) => {
 	ALER_TABLE[id] = true;
 };
 
+const BLUR_GROWTH_PER_QUALITY: number[] = [
+	0.0, 1.0, 2.1, 2.7, 3.1, 3.5, 3.8, 4.0, 4.2, 4.4, 4.6, 5.0, 6.0, 6.0, 7.0, 7.0
+];
+
+function growthPerQuality(quality: number): number {
+	let q = quality | 0;
+	if (q < 0) q = 0;
+	if (q > 15) q = 15;
+	return BLUR_GROWTH_PER_QUALITY[q];
+}
+
+function blurGrowth(size: number, quality: number): number {
+	return Math.round(Math.round(Math.max(1, size) * growthPerQuality(quality)) / 2);
+}
+
+function roundTiesEven(v: number): number {
+	const f = Math.floor(v);
+	const d = v - f;
+	if (d > 0.5) return f + 1;
+	if (d < 0.5) return f;
+	return (f % 2 === 0) ? f : f + 1;
+}
+
+function glowGrowth(size: number, quality: number): number {
+	return roundTiesEven(Math.max(1, size) * growthPerQuality(quality) / 2 + 0.5);
+}
+
+function pixelOffset(offset: number): number {
+	const o = Math.round(offset * 256) / 256;
+	if (o < -256) return Math.trunc(o);
+	return Math.floor(o);
+}
+
+function offsetMargins(blurX: number, blurY: number, quality: number, angle: number, distance: number, bevel: boolean): number[] {
+	const growX = glowGrowth(blurX, quality);
+	const growY = glowGrowth(blurY, quality);
+	const rad = angle * Math.PI / 180;
+	const ox = pixelOffset(distance * Math.cos(rad));
+	const oy = pixelOffset(distance * Math.sin(rad));
+	if (bevel) {
+		const mx = growX + Math.abs(ox);
+		const my = growY + Math.abs(oy);
+		return [mx, my, mx, my];
+	}
+	return [
+		Math.max(0, growX - ox),
+		Math.max(0, growY - oy),
+		Math.max(0, growX + ox),
+		Math.max(0, growY + oy)
+	];
+}
+
+function displacementGrowth(filter: any): number[] {
+	const map = filter.mapBitmap;
+	if (!map) return [0, 0];
+	const cx = filter.componentX | 0;
+	const cy = filter.componentY | 0;
+	let devX = 0;
+	let devY = 0;
+	const w = map.width;
+	const h = map.height;
+	for (let y = 0; y < h; y++) {
+		for (let x = 0; x < w; x++) {
+			const px = map.getPixel32(x, y) >>> 0;
+			const a = (px >>> 24) & 0xff;
+			let r = (px >>> 16) & 0xff;
+			let g = (px >>> 8) & 0xff;
+			let b = px & 0xff;
+			if (a !== 0 && a !== 255) {
+				r = Math.min(255, Math.round(r * 255 / a));
+				g = Math.min(255, Math.round(g * 255 / a));
+				b = Math.min(255, Math.round(b * 255 / a));
+			}
+			const al = a;
+			devX = Math.max(devX, channelDeviation(cx, r, g, b, al));
+			devY = Math.max(devY, channelDeviation(cy, r, g, b, al));
+		}
+	}
+	return [channelGrowth(cx, devX, filter.scaleX), channelGrowth(cy, devY, filter.scaleY)];
+}
+
+function channelDeviation(component: number, r: number, g: number, b: number, a: number): number {
+	let v = -1;
+	if (component === 1) v = r;
+	else if (component === 2) v = g;
+	else if (component === 4) v = b;
+	else if (component === 8) v = a;
+	if (v < 0) return 0;
+	return Math.abs(v - 128);
+}
+
+function channelGrowth(component: number, deviation: number, scale: number): number {
+	if (component !== 1 && component !== 2 && component !== 4 && component !== 8) return 0;
+	if (scale !== scale) return 0;
+	const sc = Math.min(65535, Math.abs(scale));
+	return Math.floor(deviation * sc / 256);
+}
+
 export class BitmapData extends ASObject implements IBitmapDrawable, IAssetAdapter {
 	private _adaptee: SceneImage2D;
 	private _owners: IBitmapDataOwner[] = [];
@@ -312,18 +410,24 @@ export class BitmapData extends ASObject implements IBitmapDrawable, IAssetAdapt
 			const sec = this.sec as SecurityDomain;
 			let curBmp: BitmapData = null;
 			let ownsCur = false;
+			let totalOffX = 0;
+			let totalOffY = 0;
 			// Fast path for Bitmap with no other filters: read its BitmapData directly.
 			if (sec.flash.display.BitmapData.axIsType(source.bitmapData) && (!source.adaptee.filters || source.adaptee.filters.length === 0)) {
 				curBmp = source.bitmapData;
 			} else {
-				const w = Math.max(1, Math.ceil(source.width || this.width));
-				const h = Math.max(1, Math.ceil(source.height || this.height));
+				const b = source.getBounds(source);
+				const bx = Math.floor(b.x);
+				const by = Math.floor(b.y);
+				const w = Math.max(1, Math.ceil(b.right) - bx);
+				const h = Math.max(1, Math.ceil(b.bottom) - by);
 				curBmp = new sec.flash.display.BitmapData(w, h, true, 0);
-				curBmp.adaptee.draw(source.adaptee);
+				const shift = new sec.flash.geom.Matrix(1, 0, 0, 1, -bx, -by);
+				curBmp.adaptee.draw(source.adaptee, shift.adaptee);
 				ownsCur = true;
+				totalOffX = bx;
+				totalOffY = by;
 			}
-			let totalOffX = 0;
-			let totalOffY = 0;
 			for (let i = 0; i < snaps.length; i++) {
 				const res = ShaderFilter.applySnapshot(sec, snaps[i], curBmp);
 				if (ownsCur) curBmp.dispose();
@@ -375,21 +479,72 @@ export class BitmapData extends ASObject implements IBitmapDrawable, IAssetAdapt
 
 	public generateFilterRect(sourceRect: Rectangle, filter: BitmapFilter): Rectangle {
 		const sec = <SecurityDomain> this.sec;
-		const x = sourceRect ? sourceRect.x : 0;
-		const y = sourceRect ? sourceRect.y : 0;
-		const w = sourceRect ? sourceRect.width : 0;
-		const h = sourceRect ? sourceRect.height : 0;
-		if (filter && sec.flash.filters.ShaderFilter.axIsType(filter)) {
+		const filters = sec.flash.filters;
+		const bw = this.width;
+		const bh = this.height;
+
+		if (filter && filters.ShaderFilter.axIsType(filter)) {
 			const ext = (<ShaderFilter> filter)._getExtensions();
-			return new sec.flash.geom.Rectangle(x - ext[0], y - ext[1], w + ext[0] + ext[2], h + ext[1] + ext[3]);
+			return new sec.flash.geom.Rectangle(-ext[0], -ext[1], bw + ext[0] + ext[2], bh + ext[1] + ext[3]);
 		}
-		const anyF: any = filter;
-		if (anyF && (typeof anyF.blurX === 'number' || typeof anyF.blurY === 'number')) {
-			const bx = Math.ceil(Math.max(0, anyF.blurX || 0));
-			const by = Math.ceil(Math.max(0, anyF.blurY || 0));
-			return new sec.flash.geom.Rectangle(x - bx, y - by, w + bx * 2, h + by * 2);
+
+		let x0 = sourceRect ? sourceRect.x : 0;
+		let y0 = sourceRect ? sourceRect.y : 0;
+		let x1 = sourceRect ? sourceRect.x + sourceRect.width : 0;
+		let y1 = sourceRect ? sourceRect.y + sourceRect.height : 0;
+		x0 = Math.max(0, x0);
+		y0 = Math.max(0, y0);
+		x1 = Math.min(bw, x1);
+		y1 = Math.min(bh, y1);
+		if (x0 > x1 || y0 > y1) {
+			const none = (1 << 27) - 1;
+			return new sec.flash.geom.Rectangle(none, none, 0, 0);
 		}
-		return new sec.flash.geom.Rectangle(x, y, w, h);
+
+		let left = 0, top = 0, right = 0, bottom = 0;
+		let clip = false;
+		const f: any = filter;
+
+		if (filter && filters.BlurFilter.axIsType(filter)) {
+			left = right = blurGrowth(f.blurX, f.quality);
+			top = bottom = blurGrowth(f.blurY, f.quality);
+		} else if (filter && filters.GlowFilter.axIsType(filter)) {
+			left = right = glowGrowth(f.blurX, f.quality);
+			top = bottom = glowGrowth(f.blurY, f.quality);
+			clip = !!f.inner;
+		} else if (filter && (filters.DropShadowFilter.axIsType(filter) || filters.GradientGlowFilter.axIsType(filter))) {
+			const m = offsetMargins(f.blurX, f.blurY, f.quality, f.angle, f.distance, false);
+			left = m[0]; top = m[1]; right = m[2]; bottom = m[3];
+			clip = !!f.inner;
+		} else if (filter && (filters.BevelFilter.axIsType(filter) || filters.GradientBevelFilter.axIsType(filter))) {
+			const m = offsetMargins(f.blurX, f.blurY, f.quality, f.angle, f.distance, true);
+			left = m[0]; top = m[1]; right = m[2]; bottom = m[3];
+			clip = f.type === 'inner';
+		} else if (filter && filters.ConvolutionFilter.axIsType(filter)) {
+			left = right = (f.matrixX / 2) | 0;
+			top = bottom = (f.matrixY / 2) | 0;
+		} else if (filter && filters.DisplacementMapFilter.axIsType(filter)) {
+			const g = displacementGrowth(f);
+			left = right = g[0];
+			top = bottom = g[1];
+			clip = f.mode !== 'color';
+		}
+
+		let rx0 = x0 - left;
+		let ry0 = y0 - top;
+		let rx1 = x1 + right;
+		let ry1 = y1 + bottom;
+		if (clip) {
+			rx0 = Math.max(0, rx0);
+			ry0 = Math.max(0, ry0);
+			rx1 = Math.min(bw, rx1);
+			ry1 = Math.min(bh, ry1);
+			if (rx0 > rx1 || ry0 > ry1) {
+				const none = (1 << 27) - 1;
+				return new sec.flash.geom.Rectangle(none, none, 0, 0);
+			}
+		}
+		return new sec.flash.geom.Rectangle(rx0, ry0, rx1 - rx0, ry1 - ry0);
 	}
 
 	public getColorBoundsRect(mask: number, color: number, findColor: boolean): Rectangle {

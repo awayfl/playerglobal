@@ -6,9 +6,8 @@ import { BitmapData } from '../BitmapData';
 import { Shader } from '../Shader';
 import { ShaderData } from '../ShaderData';
 import { ShaderInput } from '../ShaderInput';
-import { ShaderParameter } from '../ShaderParameter';
 import { PBJParamBinding, PBJSampler } from './PBJEvaluator';
-import { PBJProgram, PBJType, pbjTypeComponentCount } from './PBJParser';
+import { PBJProgram, pbjTypeComponentCount } from './PBJParser';
 
 export const PBJErrors = {
 	FragmentOutputType: { code: 2162, message: 'The Shader output type is not compatible for this operation.' },

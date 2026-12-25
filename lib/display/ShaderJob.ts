@@ -1,4 +1,4 @@
-import { ASObject, ByteArray, Float64Vector } from '@awayfl/avm2';
+import { ASObject } from '@awayfl/avm2';
 import { EventDispatcher } from '../events/EventDispatcher';
 import { ShaderEvent } from '../events/ShaderEvent';
 import { SecurityDomain } from '../SecurityDomain';
@@ -95,6 +95,10 @@ export class ShaderJob extends EventDispatcher {
 		}
 
 		// Async execution: run on next macrotask and dispatch ShaderEvent.COMPLETE unless cancelled.
+		if (this._timerId !== null) {
+			clearTimeout(this._timerId);
+			this._timerId = null;
+		}
 		this._timerId = setTimeout(() => {
 			this._timerId = null;
 			if (this._cancelled) return;

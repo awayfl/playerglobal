@@ -114,24 +114,30 @@ function sampleLinear(
 
 	const d = sampler.data;
 	let r = 0, g = 0, b = 0, a = 0;
+	let cx0 = x0, cx1 = x1, cy0 = y0, cy1 = y1;
+	if (clampOOB) {
+		if (cx0 < 0) cx0 = 0; else if (cx0 >= w) cx0 = w - 1;
+		if (cx1 < 0) cx1 = 0; else if (cx1 >= w) cx1 = w - 1;
+		if (cy0 < 0) cy0 = 0; else if (cy0 >= h) cy0 = h - 1;
+		if (cy1 < 0) cy1 = 0; else if (cy1 >= h) cy1 = h - 1;
+	}
 
-	const accum = (px: number, py: number, wt: number): void => {
-		if (px < 0 || px >= w || py < 0 || py >= h) {
-			if (!clampOOB) return;
-			if (px < 0) px = 0; else if (px >= w) px = w - 1;
-			if (py < 0) py = 0; else if (py >= h) py = h - 1;
-		}
-		const o = (py * w + px) * 4;
-		r += d[o] * wt;
-		g += d[o + 1] * wt;
-		b += d[o + 2] * wt;
-		a += d[o + 3] * wt;
-	};
-
-	accum(x0, y0, w00);
-	accum(x1, y0, w10);
-	accum(x0, y1, w01);
-	accum(x1, y1, w11);
+	if (clampOOB || (x0 >= 0 && x0 < w && y0 >= 0 && y0 < h)) {
+		const o = (cy0 * w + cx0) * 4;
+		r += d[o] * w00; g += d[o + 1] * w00; b += d[o + 2] * w00; a += d[o + 3] * w00;
+	}
+	if (clampOOB || (x1 >= 0 && x1 < w && y0 >= 0 && y0 < h)) {
+		const o = (cy0 * w + cx1) * 4;
+		r += d[o] * w10; g += d[o + 1] * w10; b += d[o + 2] * w10; a += d[o + 3] * w10;
+	}
+	if (clampOOB || (x0 >= 0 && x0 < w && y1 >= 0 && y1 < h)) {
+		const o = (cy1 * w + cx0) * 4;
+		r += d[o] * w01; g += d[o + 1] * w01; b += d[o + 2] * w01; a += d[o + 3] * w01;
+	}
+	if (clampOOB || (x1 >= 0 && x1 < w && y1 >= 0 && y1 < h)) {
+		const o = (cy1 * w + cx1) * 4;
+		r += d[o] * w11; g += d[o + 1] * w11; b += d[o + 2] * w11; a += d[o + 3] * w11;
+	}
 
 	out[0] = r; out[1] = g; out[2] = b; out[3] = a;
 }
@@ -309,7 +315,7 @@ export function evaluatePBJ(program: PBJProgram, opts: PBJEvalOptions): Float32A
 						sampleLinear(sampler, u, v, clampOOB, texTmp);
 					}
 					for (let k = 0; k < dLen; k++) {
-						fRegs[dBase + dCh[k]] = texTmp[dCh[k]];
+						fRegs[dBase + dCh[k]] = texTmp[k];
 					}
 					pc++;
 					continue;
