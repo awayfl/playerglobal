@@ -258,7 +258,7 @@ export class Graphics extends ASObject implements IAssetAdapter {
 			hasMatrix: false,
 			cmds: [],
 			minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity,
-			winding: 'nonzero',
+			winding: 'evenOdd',
 			bakedCount: -1,
 			backup: null
 		};
@@ -409,7 +409,7 @@ export class Graphics extends ASObject implements IAssetAdapter {
 				ctx.scale(Math.abs(c.cx / 2) || 0.0001, Math.abs(c.cy / 2) || 0.0001);
 				ctx.arc(0, 0, 1, 0, Math.PI * 2);
 				ctx.restore();
-			} else if (c.t === 'R') {
+			} else if (c.t === 'R' || c.t === 'D') {
 				this._roundRectPath(ctx, c);
 			}
 		}
@@ -423,22 +423,34 @@ export class Graphics extends ASObject implements IAssetAdapter {
 	}
 
 	private _roundRectPath(ctx: CanvasRenderingContext2D, c: ShaderFillCmd): void {
-		const x = c.x, y = c.y, w = c.cx, h = c.cy;
-		let tl = Math.max(0, c.r);
-		let tr = Math.max(0, c.cx2);
-		let bl = Math.max(0, c.cy2);
-		let br = Math.max(0, c.r2);
-		const maxR = Math.min(Math.abs(w), Math.abs(h)) / 2;
-		tl = Math.min(tl, maxR); tr = Math.min(tr, maxR); bl = Math.min(bl, maxR); br = Math.min(br, maxR);
-		ctx.moveTo(x + tl, y);
-		ctx.lineTo(x + w - tr, y);
-		ctx.quadraticCurveTo(x + w, y, x + w, y + tr);
-		ctx.lineTo(x + w, y + h - br);
-		ctx.quadraticCurveTo(x + w, y + h, x + w - br, y + h);
-		ctx.lineTo(x + bl, y + h);
-		ctx.quadraticCurveTo(x, y + h, x, y + h - bl);
-		ctx.lineTo(x, y + tl);
-		ctx.quadraticCurveTo(x, y, x + tl, y);
+		let x = c.x, y = c.y, w = c.cx, h = c.cy;
+		if (w < 0) { x += w; w = -w; }
+		if (h < 0) { y += h; h = -h; }
+		let tlx: number, trx: number, blx: number, brx: number;
+		let tly: number, tryy: number, bly: number, bry: number;
+		if (c.t === 'D') {
+			tlx = trx = blx = brx = Math.max(0, c.cx2);
+			tly = tryy = bly = bry = Math.max(0, c.cy2);
+		} else {
+			tlx = tly = Math.max(0, c.r);
+			trx = tryy = Math.max(0, c.cx2);
+			blx = bly = Math.max(0, c.cy2);
+			brx = bry = Math.max(0, c.r2);
+		}
+		const maxX = w / 2;
+		const maxY = h / 2;
+		tlx = Math.min(tlx, maxX); trx = Math.min(trx, maxX); blx = Math.min(blx, maxX); brx = Math.min(brx, maxX);
+		tly = Math.min(tly, maxY); tryy = Math.min(tryy, maxY); bly = Math.min(bly, maxY); bry = Math.min(bry, maxY);
+		ctx.moveTo(x + tlx, y);
+		ctx.lineTo(x + w - trx, y);
+		ctx.ellipse(x + w - trx, y + tryy, trx, tryy, 0, -Math.PI / 2, 0);
+		ctx.lineTo(x + w, y + h - bry);
+		ctx.ellipse(x + w - brx, y + h - bry, brx, bry, 0, 0, Math.PI / 2);
+		ctx.lineTo(x + blx, y + h);
+		ctx.ellipse(x + blx, y + h - bly, blx, bly, 0, Math.PI / 2, Math.PI);
+		ctx.lineTo(x, y + tly);
+		ctx.ellipse(x + tlx, y + tly, tlx, tly, 0, Math.PI, Math.PI * 1.5);
+		ctx.closePath();
 	}
 
 	// AS3 passes LineScaleMode, caps and joints as strings. Map them to the
@@ -507,9 +519,11 @@ export class Graphics extends ASObject implements IAssetAdapter {
 		ellipseHeight: number): void {
 		const st = this._shaderState();
 		if (st) {
+			if (isNaN(ellipseHeight))
+				ellipseHeight = ellipseWidth;
 			const rx = ellipseWidth / 2;
 			const ry = ellipseHeight / 2;
-			st.cmds.push(shaderCmd('R', x, y, width, height, rx, ry, rx, ry));
+			st.cmds.push(shaderCmd('D', x, y, width, height, rx, ry));
 			this._notePoint(st, x, y);
 			this._notePoint(st, x + width, y + height);
 			this._flushOpenShaderFill();
