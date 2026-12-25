@@ -22,7 +22,15 @@ import { LoaderInfo } from './display/LoaderInfo';
 import { MovieClip } from './display/MovieClip';
 import { Graphics } from './display/Graphics';
 import { GraphicsPath } from './display/GraphicsPath';
+import { GraphicsShaderFill } from './display/GraphicsShaderFill';
 import { GraphicsSolidFill } from './display/GraphicsSolidFill';
+import { Shader } from './display/Shader';
+import { ShaderData } from './display/ShaderData';
+import { ShaderInput } from './display/ShaderInput';
+import { ShaderJob } from './display/ShaderJob';
+import { ShaderParameter } from './display/ShaderParameter';
+import { ShaderParameterType } from './display/ShaderParameterType';
+import { ShaderPrecision } from './display/ShaderPrecision';
 import { GraphicsEndFill } from './display/GraphicsEndFill';
 import { GraphicsGradientFill } from './display/GraphicsGradientFill';
 import { GraphicsBitmapFill } from './display/GraphicsBitmapFill';
@@ -38,6 +46,7 @@ import { KeyboardEvent } from './events/KeyboardEvent';
 import { MouseEvent } from './events/MouseEvent';
 import { TouchEvent } from './events/TouchEvent';
 import { ProgressEvent } from './events/ProgressEvent';
+import { ShaderEvent } from './events/ShaderEvent';
 import { Rectangle } from './geom/Rectangle';
 import { Matrix } from './geom/Matrix';
 import { ColorTransform } from './geom/ColorTransform';
@@ -76,6 +85,7 @@ import { DisplacementMapFilter } from './filters/DisplacementMapFilter';
 import { DropShadowFilter } from './filters/DropShadowFilter';
 import { GradientBevelFilter } from './filters/GradientBevelFilter';
 import { GradientGlowFilter } from './filters/GradientGlowFilter';
+import { ShaderFilter } from './filters/ShaderFilter';
 import { ContextMenuBuiltInItems } from './ui/ContextMenuBuiltInItems';
 import { ContextMenu } from './ui/ContextMenu';
 import { ContextMenuItem } from './ui/ContextMenuItem';
@@ -100,7 +110,15 @@ export class SecurityDomain extends AXSecurityDomain {
 			MovieClip: MovieClip,
 			Graphics: Graphics,
 			GraphicsPath: GraphicsPath,
+			GraphicsShaderFill: GraphicsShaderFill,
 			GraphicsSolidFill: GraphicsSolidFill,
+			Shader: Shader,
+			ShaderData: ShaderData,
+			ShaderInput: ShaderInput,
+			ShaderJob: ShaderJob,
+			ShaderParameter: ShaderParameter,
+			ShaderParameterType: ShaderParameterType,
+			ShaderPrecision: ShaderPrecision,
 			GraphicsEndFill: GraphicsEndFill,
 			GraphicsGradientFill: GraphicsGradientFill,
 			GraphicsBitmapFill: GraphicsBitmapFill,
@@ -121,6 +139,7 @@ export class SecurityDomain extends AXSecurityDomain {
 			MouseEvent: MouseEvent,
 			TouchEvent: TouchEvent,
 			ProgressEvent: ProgressEvent,
+			ShaderEvent: ShaderEvent,
 			IOErrorEvent: IOErrorEvent,
 			TimerEvent:TimerEvent,
 			UncaughtErrorEvents: UncaughtErrorEvents,
@@ -139,6 +158,7 @@ export class SecurityDomain extends AXSecurityDomain {
 			GlowFilter: GlowFilter,
 			GradientBevelFilter: GradientBevelFilter,
 			GradientGlowFilter: GradientGlowFilter,
+			ShaderFilter: ShaderFilter,
 		},
 		text: {
 			TextField: TextField,
