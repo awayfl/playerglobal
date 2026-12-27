@@ -19,3 +19,4 @@ export { PlayerGlobal } from './lib/PlayerGlobal';
 export { SharedObjectDebug } from './lib/net/SharedObject';
 
 export { DEFAULT_CAPABILITIES } from './lib/system/Capabilities';
+export { Settings, IPlayerGlobalSettings } from './lib/Settings';

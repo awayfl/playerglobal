@@ -1,27 +1,79 @@
-import { ASObject } from '@awayfl/avm2';
 import { EventDispatcher } from '../events/EventDispatcher';
 import { ShaderEvent } from '../events/ShaderEvent';
 import { SecurityDomain } from '../SecurityDomain';
 import { BitmapData } from './BitmapData';
 import { Shader } from './Shader';
-import { evaluatePBJ } from './pixelbender/PBJEvaluator';
-import { PBJJobSnapshot, snapshotShader, validateTarget, writeOutputToTarget } from './pixelbender/PBJRuntime';
+import { evaluatePBJ, PBJEvalOptions } from './pixelbender/PBJEvaluator';
+import { pbjTypeComponentCount } from './pixelbender/PBJParser';
+import {
+	PBJErrors,
+	PBJJobSnapshot,
+	snapshotShader,
+	validateTarget,
+	writeOutputToTarget,
+	writeRGBA8ToBitmapData
+} from './pixelbender/PBJRuntime';
+import { evaluatePBJWebGLFloat, evaluatePBJWebGLRGBA8 } from './pixelbender/PBJWebGL';
+
+function runShaderJob(
+	sec: SecurityDomain,
+	target: any,
+	snap: PBJJobSnapshot,
+	w: number,
+	h: number
+): void {
+	const evalOpts: PBJEvalOptions = {
+		width: w,
+		height: h,
+		clampOOB: true,
+		samplers: snap.samplers,
+		params: snap.params,
+	};
+
+	if (sec.flash.display.BitmapData.axIsType(target)) {
+		const outChannels = pbjTypeComponentCount(snap.program.outParam.type) || 4;
+		if (outChannels < 3) {
+			sec.throwError('ArgumentError', PBJErrors.FragmentOutputType);
+		}
+		const rgba = evaluatePBJWebGLRGBA8(snap.program, evalOpts);
+		if (rgba !== null) {
+			writeRGBA8ToBitmapData(rgba, outChannels, w, h, target as BitmapData, 0, 0);
+			return;
+		}
+		const outBuf = evaluatePBJ(snap.program, evalOpts);
+		writeOutputToTarget(sec, target, outBuf, snap.program, w, h);
+		return;
+	}
+
+	const glOut = evaluatePBJWebGLFloat(snap.program, evalOpts);
+	if (glOut !== null) {
+		writeOutputToTarget(sec, target, glOut, snap.program, w, h);
+		return;
+	}
+	const outBuf = evaluatePBJ(snap.program, evalOpts);
+	writeOutputToTarget(sec, target, outBuf, snap.program, w, h);
+}
 
 export class ShaderJob extends EventDispatcher {
+	public static axClass: typeof ShaderJob;
 	public static classInitializer: any = null;
 	public static classSymbols: string[] = null;
 	public static instanceSymbols: string[] = null;
 
 	private _shader: Shader = null;
-	private _target: ASObject = null;
+	private _target: any = null;
 	private _width: number = 0;
 	private _height: number = 0;
 	private _progress: number = 0;
 	private _timerId: any = null;
 	private _cancelled: boolean = false;
 
-	constructor(shader: Shader = null, target: ASObject = null, width: number = 0, height: number = 0) {
+	constructor(shader: Shader = null, target: any = null, width: number = 0, height: number = 0) {
 		super();
+		this._shader = shader;
+		this._target = target;
+		this._width = width | 0;
+		this._height = height | 0;
 	}
 
 	public get shader(): Shader {
@@ -32,11 +84,11 @@ export class ShaderJob extends EventDispatcher {
 		this._shader = value;
 	}
 
-	public get target(): ASObject {
+	public get target(): any {
 		return this._target;
 	}
 
-	public set target(value: ASObject) {
+	public set target(value: any) {
 		this._target = value;
 	}
 
@@ -82,14 +134,7 @@ export class ShaderJob extends EventDispatcher {
 		this._progress = 0;
 
 		if (waitForCompletion) {
-			const outBuf = evaluatePBJ(snap.program, {
-				width: w,
-				height: h,
-				clampOOB: true,
-				samplers: snap.samplers,
-				params: snap.params,
-			});
-			writeOutputToTarget(sec, target, outBuf, snap.program, w, h);
+			runShaderJob(sec, target, snap, w, h);
 			this._progress = 1;
 			return;
 		}
@@ -103,16 +148,9 @@ export class ShaderJob extends EventDispatcher {
 			this._timerId = null;
 			if (this._cancelled) return;
 
-			const outBuf = evaluatePBJ(snap.program, {
-				width: w,
-				height: h,
-				clampOOB: true,
-				samplers: snap.samplers,
-				params: snap.params,
-			});
+			runShaderJob(sec, target, snap, w, h);
 			if (this._cancelled) return;
 
-			writeOutputToTarget(sec, target, outBuf, snap.program, w, h);
 			this._progress = 1;
 
 			const bmp = sec.flash.display.BitmapData.axIsType(target) ? target : null;

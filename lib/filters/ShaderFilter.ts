@@ -4,14 +4,22 @@ import { BitmapData } from '../display/BitmapData';
 import { Rectangle } from '../geom/Rectangle';
 import { Point } from '../geom/Point';
 import { SecurityDomain } from '../SecurityDomain';
-import { evaluatePBJ } from '../display/pixelbender/PBJEvaluator';
+import { Settings } from '../Settings';
+import { evaluatePBJ, PBJEvalOptions } from '../display/pixelbender/PBJEvaluator';
 import { pbjTypeComponentCount } from '../display/pixelbender/PBJParser';
 import {
 	bitmapDataToSampler,
 	PBJJobSnapshot,
 	snapshotShader,
-	writeOutputToBitmapData
+	writeOutputToBitmapData,
+	writeRGBA8ToBitmapData
 } from '../display/pixelbender/PBJRuntime';
+import {
+	buildExtraTextures,
+	buildParamUniforms,
+	transpilePBJToGLSL
+} from '../display/pixelbender/PBJToGLSL';
+import { evaluatePBJWebGLRGBA8 } from '../display/pixelbender/PBJWebGL';
 
 export interface ShaderFilterSnapshot {
 	job: PBJJobSnapshot;
@@ -100,8 +108,8 @@ export class ShaderFilter extends BitmapFilter {
 		const ext = this._getExtensions();
 		const outW = sw + ext[0] + ext[2];
 		const outH = sh + ext[1] + ext[3];
-
-		const outBuf = evaluatePBJ(snap.program, {
+		const outChannels = pbjTypeComponentCount(snap.program.outParam.type) || 4;
+		const evalOpts: PBJEvalOptions = {
 			width: outW,
 			height: outH,
 			offsetX: -ext[0],
@@ -109,8 +117,14 @@ export class ShaderFilter extends BitmapFilter {
 			clampOOB: false,
 			samplers: snap.samplers,
 			params: snap.params,
-		});
-		const outChannels = pbjTypeComponentCount(snap.program.outParam.type) || 4;
+		};
+
+		const rgba = evaluatePBJWebGLRGBA8(snap.program, evalOpts);
+		if (rgba !== null) {
+			writeRGBA8ToBitmapData(rgba, outChannels, outW, outH, destBitmap, dx - ext[0], dy - ext[1]);
+			return;
+		}
+		const outBuf = evaluatePBJ(snap.program, evalOpts);
 		writeOutputToBitmapData(outBuf, outChannels, outW, outH, destBitmap, dx - ext[0], dy - ext[1]);
 	}
 
@@ -128,8 +142,9 @@ export class ShaderFilter extends BitmapFilter {
 
 		const outW = sw + snap.leftExt + snap.rightExt;
 		const outH = sh + snap.topExt + snap.bottomExt;
-
-		const outBuf = evaluatePBJ(snap.job.program, {
+		const outChannels = pbjTypeComponentCount(snap.job.program.outParam.type) || 4;
+		const outBmp = new sec.flash.display.BitmapData(outW, outH, true, 0);
+		const evalOpts: PBJEvalOptions = {
 			width: outW,
 			height: outH,
 			offsetX: -snap.leftExt,
@@ -137,9 +152,14 @@ export class ShaderFilter extends BitmapFilter {
 			clampOOB: false,
 			samplers,
 			params: snap.job.params,
-		});
-		const outChannels = pbjTypeComponentCount(snap.job.program.outParam.type) || 4;
-		const outBmp = new sec.flash.display.BitmapData(outW, outH, true, 0);
+		};
+
+		const rgba = evaluatePBJWebGLRGBA8(snap.job.program, evalOpts);
+		if (rgba !== null) {
+			writeRGBA8ToBitmapData(rgba, outChannels, outW, outH, outBmp, 0, 0);
+			return { bitmap: outBmp, offsetX: -snap.leftExt, offsetY: -snap.topExt };
+		}
+		const outBuf = evaluatePBJ(snap.job.program, evalOpts);
 		writeOutputToBitmapData(outBuf, outChannels, outW, outH, outBmp, 0, 0);
 		return { bitmap: outBmp, offsetX: -snap.leftExt, offsetY: -snap.topExt };
 	}
@@ -153,7 +173,34 @@ export class ShaderFilter extends BitmapFilter {
 		return copy;
 	}
 
+	// Build an AwayJS stage WebGL filter descriptor for live Stage GPU rendering.
 	public toAwayObject(): any {
-		return null;
+		if (!Settings.ENABLE_PIXELBENDER_WEBGL) {
+			return null;
+		}
+		const snap = this._createSnapshot();
+		if (!snap) {
+			return null;
+		}
+		const glsl = transpilePBJToGLSL(snap.job.program, { clampOOB: false, glsl300: false });
+		if (!glsl) {
+			return null;
+		}
+		const rawUniforms = buildParamUniforms(snap.job.program, snap.job.params);
+		const uniforms: { name: string; values: number[] }[] = new Array(rawUniforms.length);
+		for (let i = 0; i < rawUniforms.length; i++) {
+			uniforms[i] = { name: rawUniforms[i].name, values: rawUniforms[i].values };
+		}
+		const extraTextures = buildExtraTextures(snap.job.program, snap.job.samplers);
+		return {
+			filterName: 'shader',
+			fragmentGLSL: glsl.fragment,
+			uniforms,
+			extraTextures,
+			leftExt: snap.leftExt,
+			topExt: snap.topExt,
+			rightExt: snap.rightExt,
+			bottomExt: snap.bottomExt,
+		};
 	}
 }

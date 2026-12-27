@@ -7,6 +7,7 @@ export interface PBJSampler {
 	channels: number;
 	// Float RGBA buffer (width * height * 4) for fast sampling.
 	data: Float32Array;
+	isFloat?: boolean;
 }
 
 export interface PBJParamBinding {
