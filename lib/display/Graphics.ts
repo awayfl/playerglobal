@@ -11,13 +11,17 @@ import {
 	IGraphicsData as AwayIGraphicsData,
 	TriangleCulling as AwayTriangleCulling,
 } from '@awayjs/graphics';
-import { ASObject, Float64Vector, Int32Vector } from '@awayfl/avm2';
+import { ASObject, Errors, Float64Vector, Int32Vector } from '@awayfl/avm2';
 import { IAssetAdapter, Matrix as AwayMatrix } from '@awayjs/core';
 import { IContainer } from '@awayjs/view';
 import { MovieClip as AwayMovieClip } from '@awayjs/scene';
 
 import { ASArray, GenericVector, AXClass } from '@awayfl/avm2';
 import { BitmapData } from './BitmapData';
+import { Shader } from './Shader';
+import { evaluatePBJ } from './pixelbender/PBJEvaluator';
+import { PBJJobSnapshot, snapshotShader, writeOutputToBitmapData } from './pixelbender/PBJRuntime';
+import { pbjTypeComponentCount } from './pixelbender/PBJParser';
 import { LoaderInfo } from './LoaderInfo';
 import { TriangleCulling } from './TriangleCulling';
 import { SecurityDomain } from '../SecurityDomain';
@@ -30,6 +34,42 @@ import { CapsStyle } from './CapsStyle';
 import { JointStyle } from './JointStyle';
 import { Sprite } from './Sprite';
 import { IGraphicsData } from './IGraphicsData';
+
+interface ShaderFillCmd {
+	t: string;
+	x: number;
+	y: number;
+	cx: number;
+	cy: number;
+	cx2: number;
+	cy2: number;
+	r: number;
+	r2: number;
+}
+
+interface ShaderFillState {
+	open: boolean;
+	snap: PBJJobSnapshot;
+	ma: number;
+	mb: number;
+	mc: number;
+	md: number;
+	mtx: number;
+	mty: number;
+	hasMatrix: boolean;
+	cmds: ShaderFillCmd[];
+	minX: number;
+	minY: number;
+	maxX: number;
+	maxY: number;
+	winding: string;
+	bakedCount: number;
+	backup: AwayGraphics | null;
+}
+
+function shaderCmd(t: string, x: number = 0, y: number = 0, cx: number = 0, cy: number = 0, cx2: number = 0, cy2: number = 0, r: number = 0, r2: number = 0): ShaderFillCmd {
+	return { t, x, y, cx, cy, cx2, cy2, r, r2 };
+}
 
 export class Graphics extends ASObject implements IAssetAdapter {
 
@@ -108,6 +148,8 @@ export class Graphics extends ASObject implements IAssetAdapter {
 
 	public clear(): void {
 		this._detachSharedGraphics();
+		if (this.adaptee)
+			(<any> this.adaptee)._shaderFill = null;
 		this.adaptee.clear();
 	}
 
@@ -174,6 +216,7 @@ export class Graphics extends ASObject implements IAssetAdapter {
 	 * to an integer in the interval [0,0xff].
 	 */
 	public beginFill(color: number /*uint*/, alpha: number = 1): void {
+		this._finishShaderFill();
 		if (alpha < 0)
 			alpha = 0;
 		if (alpha > 1)
@@ -184,6 +227,7 @@ export class Graphics extends ASObject implements IAssetAdapter {
 	public beginGradientFill(type: string, colors: ASArray, alphas: ASArray, ratios: ASArray,
 		matrix: Matrix = null, spreadMethod: string = 'pad',
 		interpolationMethod: string = 'rgb', focalPointRatio: number = 0): void {
+		this._finishShaderFill();
 		this.adaptee.beginGradientFill(
 		<any>type, colors.value, alphas.value, ratios.value, matrix?.adaptee,
 		spreadMethod, interpolationMethod, focalPointRatio);
@@ -191,17 +235,223 @@ export class Graphics extends ASObject implements IAssetAdapter {
 
 	public beginBitmapFill(bitmap: BitmapData, matrix: Matrix = null,
 		repeat: boolean = true, smooth: boolean = false): void {
+		this._finishShaderFill();
 		this.adaptee.beginBitmapFill(bitmap.adaptee, matrix?.adaptee, repeat, smooth);
 	}
 
 	public endFill(): void {
+		if (this._finishShaderFill())
+			return;
 		this.adaptee.endFill();
 	}
 
-	//    beginShaderFill(shader: flash.display.Shader, matrix: flash.geom.Matrix = null): void {
-	//      //shader = shader; matrix = matrix;
-	//      release || notImplemented("public flash.display.Graphics::beginShaderFill"); return;
-	//    }
+	public beginShaderFill(shader: Shader, matrix: Matrix = null): void {
+		this._finishShaderFill();
+		const sec = <SecurityDomain> this.sec;
+		if (!shader)
+			sec.throwError('TypeError', Errors.NullPointerError, 'shader');
+		const snap = snapshotShader(sec, shader);
+		const st: ShaderFillState = {
+			open: true,
+			snap,
+			ma: 1, mb: 0, mc: 0, md: 1, mtx: 0, mty: 0,
+			hasMatrix: false,
+			cmds: [],
+			minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity,
+			winding: 'evenOdd',
+			bakedCount: -1,
+			backup: null
+		};
+		if (matrix) {
+			const m = matrix.adaptee;
+			st.ma = m.a; st.mb = m.b; st.mc = m.c; st.md = m.d; st.mtx = m.tx; st.mty = m.ty;
+			st.hasMatrix = true;
+		}
+		(<any> this.adaptee)._shaderFill = st;
+	}
+
+	private _shaderState(): ShaderFillState | null {
+		const st = this.adaptee && (<any> this.adaptee)._shaderFill;
+		return st && st.open ? st : null;
+	}
+
+	private _notePoint(st: ShaderFillState, x: number, y: number): void {
+		if (x < st.minX) st.minX = x;
+		if (y < st.minY) st.minY = y;
+		if (x > st.maxX) st.maxX = x;
+		if (y > st.maxY) st.maxY = y;
+	}
+
+	public _flushOpenShaderFill(): void {
+		const st = this._shaderState();
+		if (st)
+			this._bakeShaderFill(st, false);
+	}
+
+	private _finishShaderFill(): boolean {
+		const st = this._shaderState();
+		if (!st)
+			return false;
+		return this._bakeShaderFill(st, true);
+	}
+
+	private _restoreShaderBackup(st: ShaderFillState): void {
+		if (!st.backup)
+			return;
+		this.adaptee.clear();
+		this.adaptee.copyFrom(st.backup);
+		st.bakedCount = -1;
+	}
+
+	private _bakeShaderFill(st: ShaderFillState, close: boolean): boolean {
+		if (st.bakedCount === st.cmds.length) {
+			if (close) {
+				st.open = false;
+				(<any> this.adaptee)._shaderFill = null;
+			}
+			return true;
+		}
+		if (st.backup)
+			this._restoreShaderBackup(st);
+		if (close) {
+			st.open = false;
+			(<any> this.adaptee)._shaderFill = null;
+		}
+		if (!st.cmds.length || !(st.maxX > st.minX) || !(st.maxY > st.minY))
+			return true;
+		if (!close) {
+			st.backup = new AwayGraphics();
+			st.backup.copyFrom(this.adaptee);
+		}
+
+		const bx = Math.floor(st.minX);
+		const by = Math.floor(st.minY);
+		const w = Math.max(1, Math.ceil(st.maxX) - bx);
+		const h = Math.max(1, Math.ceil(st.maxY) - by);
+		const cover = this._shaderCoverage(st, bx, by, w, h);
+		if (!cover)
+			return true;
+
+		const sec = <SecurityDomain> this.sec;
+		const snap = st.snap;
+		const channels = pbjTypeComponentCount(snap.program.outParam.type) || 4;
+		const bmp: BitmapData = new sec.flash.display.BitmapData(w, h, true, 0);
+		const det = st.ma * st.md - st.mb * st.mc;
+		const useMatrix = st.hasMatrix && det !== 0 &&
+			!(st.ma === 1 && st.mb === 0 && st.mc === 0 && st.md === 1 && st.mtx === 0 && st.mty === 0);
+		let coordTransform: number[] = null;
+		if (useMatrix) {
+			coordTransform = [
+				st.md / det,
+				-st.mb / det,
+				-st.mc / det,
+				st.ma / det,
+				(st.mc * st.mty - st.md * st.mtx) / det,
+				(st.mb * st.mtx - st.ma * st.mty) / det
+			];
+		}
+		const out = evaluatePBJ(snap.program, {
+			width: w,
+			height: h,
+			offsetX: bx,
+			offsetY: by,
+			clampOOB: true,
+			samplers: snap.samplers,
+			params: snap.params,
+			coordTransform
+		});
+		writeOutputToBitmapData(out, channels, w, h, bmp, 0, 0);
+		for (let y = 0; y < h; y++) {
+			for (let x = 0; x < w; x++) {
+				const c = cover[y * w + x];
+				if (c === 0) {
+					bmp.setPixel32(x, y, 0);
+				} else if (c < 255) {
+					const px = bmp.getPixel32(x, y) >>> 0;
+					const a = Math.round(((px >>> 24) & 0xff) * c / 255);
+					bmp.setPixel32(x, y, ((a << 24) | (px & 0x00ffffff)) >>> 0);
+				}
+			}
+		}
+
+		const m = new sec.flash.geom.Matrix(1, 0, 0, 1, bx, by);
+		this.adaptee.beginBitmapFill(bmp.adaptee, m.adaptee, false, false);
+		// Coverage is already in the bitmap alpha, including the winding rule.
+		this.adaptee.drawRect(bx, by, w, h);
+		this.adaptee.endFill();
+		if (!close)
+			st.bakedCount = st.cmds.length;
+		return true;
+	}
+
+	private _shaderCoverage(st: ShaderFillState, bx: number, by: number, w: number, h: number): Uint8ClampedArray | null {
+		if (typeof document === 'undefined')
+			return null;
+		const canvas = document.createElement('canvas');
+		canvas.width = w;
+		canvas.height = h;
+		const ctx = canvas.getContext('2d');
+		if (!ctx)
+			return null;
+		ctx.translate(-bx, -by);
+		ctx.beginPath();
+		for (let i = 0; i < st.cmds.length; i++) {
+			const c = st.cmds[i];
+			if (c.t === 'M') ctx.moveTo(c.x, c.y);
+			else if (c.t === 'L') ctx.lineTo(c.x, c.y);
+			else if (c.t === 'Q') ctx.quadraticCurveTo(c.cx, c.cy, c.x, c.y);
+			else if (c.t === 'C') ctx.bezierCurveTo(c.cx, c.cy, c.cx2, c.cy2, c.x, c.y);
+			else if (c.t === 'A') ctx.arc(c.x, c.y, c.r, 0, Math.PI * 2);
+			else if (c.t === 'E') {
+				ctx.moveTo(c.x + c.cx, c.y + c.cy / 2);
+				ctx.save();
+				ctx.translate(c.x + c.cx / 2, c.y + c.cy / 2);
+				ctx.scale(Math.abs(c.cx / 2) || 0.0001, Math.abs(c.cy / 2) || 0.0001);
+				ctx.arc(0, 0, 1, 0, Math.PI * 2);
+				ctx.restore();
+			} else if (c.t === 'R' || c.t === 'D') {
+				this._roundRectPath(ctx, c);
+			}
+		}
+		ctx.fillStyle = '#ffffff';
+		ctx.fill(st.winding === 'evenOdd' ? 'evenodd' : 'nonzero');
+		const img = ctx.getImageData(0, 0, w, h).data;
+		const cover = new Uint8ClampedArray(w * h);
+		for (let i = 0; i < cover.length; i++)
+			cover[i] = img[i * 4 + 3];
+		return cover;
+	}
+
+	private _roundRectPath(ctx: CanvasRenderingContext2D, c: ShaderFillCmd): void {
+		let x = c.x, y = c.y, w = c.cx, h = c.cy;
+		if (w < 0) { x += w; w = -w; }
+		if (h < 0) { y += h; h = -h; }
+		let tlx: number, trx: number, blx: number, brx: number;
+		let tly: number, tryy: number, bly: number, bry: number;
+		if (c.t === 'D') {
+			tlx = trx = blx = brx = Math.max(0, c.cx2);
+			tly = tryy = bly = bry = Math.max(0, c.cy2);
+		} else {
+			tlx = tly = Math.max(0, c.r);
+			trx = tryy = Math.max(0, c.cx2);
+			blx = bly = Math.max(0, c.cy2);
+			brx = bry = Math.max(0, c.r2);
+		}
+		const maxX = w / 2;
+		const maxY = h / 2;
+		tlx = Math.min(tlx, maxX); trx = Math.min(trx, maxX); blx = Math.min(blx, maxX); brx = Math.min(brx, maxX);
+		tly = Math.min(tly, maxY); tryy = Math.min(tryy, maxY); bly = Math.min(bly, maxY); bry = Math.min(bry, maxY);
+		ctx.moveTo(x + tlx, y);
+		ctx.lineTo(x + w - trx, y);
+		ctx.ellipse(x + w - trx, y + tryy, trx, tryy, 0, -Math.PI / 2, 0);
+		ctx.lineTo(x + w, y + h - bry);
+		ctx.ellipse(x + w - brx, y + h - bry, brx, bry, 0, 0, Math.PI / 2);
+		ctx.lineTo(x + blx, y + h);
+		ctx.ellipse(x + blx, y + h - bly, blx, bly, 0, Math.PI / 2, Math.PI);
+		ctx.lineTo(x, y + tly);
+		ctx.ellipse(x + tlx, y + tly, tlx, tly, 0, Math.PI, Math.PI * 1.5);
+		ctx.closePath();
+	}
 
 	// AS3 passes LineScaleMode, caps and joints as strings. Map them to the
 	// AwayJS enums here, so only the enums reach AwayJS Graphics. A missing
@@ -250,11 +500,35 @@ export class Graphics extends ASObject implements IAssetAdapter {
 	}
 
 	public drawRect(x: number, y: number, width: number, height: number): void {
+		const st = this._shaderState();
+		if (st) {
+			st.cmds.push(shaderCmd('M', x, y));
+			st.cmds.push(shaderCmd('L', x + width, y));
+			st.cmds.push(shaderCmd('L', x + width, y + height));
+			st.cmds.push(shaderCmd('L', x, y + height));
+			st.cmds.push(shaderCmd('L', x, y));
+			this._notePoint(st, x, y);
+			this._notePoint(st, x + width, y + height);
+			this._flushOpenShaderFill();
+			return;
+		}
 		this.adaptee.drawRect(x, y, width, height);
 	}
 
 	public drawRoundRect(x: number, y: number, width: number, height: number, ellipseWidth: number,
 		ellipseHeight: number): void {
+		const st = this._shaderState();
+		if (st) {
+			if (isNaN(ellipseHeight))
+				ellipseHeight = ellipseWidth;
+			const rx = ellipseWidth / 2;
+			const ry = ellipseHeight / 2;
+			st.cmds.push(shaderCmd('D', x, y, width, height, rx, ry));
+			this._notePoint(st, x, y);
+			this._notePoint(st, x + width, y + height);
+			this._flushOpenShaderFill();
+			return;
+		}
 		this.adaptee.drawRoundRect(x, y, width, height, ellipseWidth, ellipseHeight);
 
 	}
@@ -264,12 +538,28 @@ export class Graphics extends ASObject implements IAssetAdapter {
 		bottomLeftRadius: number,
 		bottomRightRadius: number): void {
 
+		const st = this._shaderState();
+		if (st) {
+			st.cmds.push(shaderCmd('R', x, y, width, height, topRightRadius, bottomLeftRadius, topLeftRadius, bottomRightRadius));
+			this._notePoint(st, x, y);
+			this._notePoint(st, x + width, y + height);
+			this._flushOpenShaderFill();
+			return;
+		}
 		this.adaptee.drawRoundRectComplex(
 			x, y, width, height, topLeftRadius, topRightRadius, bottomLeftRadius, bottomRightRadius);
 
 	}
 
 	public drawCircle(x: number, y: number, radius: number): void {
+		const st = this._shaderState();
+		if (st) {
+			st.cmds.push(shaderCmd('A', x, y, 0, 0, 0, 0, radius));
+			this._notePoint(st, x - radius, y - radius);
+			this._notePoint(st, x + radius, y + radius);
+			this._flushOpenShaderFill();
+			return;
+		}
 		this.adaptee.drawCircle(x, y, radius);
 	}
 
@@ -278,23 +568,62 @@ export class Graphics extends ASObject implements IAssetAdapter {
 	 * ellipse not the center as is the case for circles.
 	 */
 	public drawEllipse(x: number, y: number, width: number, height: number): void {
+		const st = this._shaderState();
+		if (st) {
+			st.cmds.push(shaderCmd('E', x, y, width, height));
+			this._notePoint(st, x, y);
+			this._notePoint(st, x + width, y + height);
+			this._flushOpenShaderFill();
+			return;
+		}
 		this.adaptee.drawEllipse(x, y, width, height);
 	}
 
 	public moveTo(x: number, y: number): void {
+		const st = this._shaderState();
+		if (st) {
+			st.cmds.push(shaderCmd('M', x, y));
+			this._notePoint(st, x, y);
+			this._flushOpenShaderFill();
+			return;
+		}
 		this.adaptee.moveTo(x, y);
 	}
 
 	public lineTo(x: number, y: number): void {
+		const st = this._shaderState();
+		if (st) {
+			st.cmds.push(shaderCmd('L', x, y));
+			this._notePoint(st, x, y);
+			this._flushOpenShaderFill();
+			return;
+		}
 		this.adaptee.lineTo(x, y);
 	}
 
 	public curveTo(controlX: number, controlY: number, anchorX: number, anchorY: number): void {
+		const st = this._shaderState();
+		if (st) {
+			st.cmds.push(shaderCmd('Q', anchorX, anchorY, controlX, controlY));
+			this._notePoint(st, controlX, controlY);
+			this._notePoint(st, anchorX, anchorY);
+			this._flushOpenShaderFill();
+			return;
+		}
 		this.adaptee.curveTo(controlX, controlY, anchorX, anchorY);
 	}
 
 	public cubicCurveTo(controlX1: number, controlY1: number, controlX2: number, controlY2: number,
 		anchorX: number, anchorY: number): void {
+		const st = this._shaderState();
+		if (st) {
+			st.cmds.push(shaderCmd('C', anchorX, anchorY, controlX1, controlY1, controlX2, controlY2));
+			this._notePoint(st, controlX1, controlY1);
+			this._notePoint(st, controlX2, controlY2);
+			this._notePoint(st, anchorX, anchorY);
+			this._flushOpenShaderFill();
+			return;
+		}
 		this.adaptee.cubicCurveTo(controlX1, controlY1, controlX2, controlY2, anchorX, anchorY);
 	}
 
@@ -307,6 +636,49 @@ export class Graphics extends ASObject implements IAssetAdapter {
 		const dataArr = data._view();
 		if (!cmdArr.length || !dataArr.length)
 			return;
+		const st = this._shaderState();
+		if (st) {
+			st.winding = winding;
+			let di = 0;
+			for (let i = 0; i < cmdArr.length; i++) {
+				const cmd = cmdArr[i];
+				if (cmd === 4 || cmd === 5) {
+					di += 2;
+				}
+				if (cmd === 1 || cmd === 4) {
+					const x = dataArr[di++];
+					const y = dataArr[di++];
+					st.cmds.push(shaderCmd('M', x, y));
+					this._notePoint(st, x, y);
+				} else if (cmd === 2 || cmd === 5) {
+					const x = dataArr[di++];
+					const y = dataArr[di++];
+					st.cmds.push(shaderCmd('L', x, y));
+					this._notePoint(st, x, y);
+				} else if (cmd === 3) {
+					const cx = dataArr[di++];
+					const cy = dataArr[di++];
+					const x = dataArr[di++];
+					const y = dataArr[di++];
+					st.cmds.push(shaderCmd('Q', x, y, cx, cy));
+					this._notePoint(st, cx, cy);
+					this._notePoint(st, x, y);
+				} else if (cmd === 6) {
+					const cx1 = dataArr[di++];
+					const cy1 = dataArr[di++];
+					const cx2 = dataArr[di++];
+					const cy2 = dataArr[di++];
+					const x = dataArr[di++];
+					const y = dataArr[di++];
+					st.cmds.push(shaderCmd('C', x, y, cx1, cy1, cx2, cy2));
+					this._notePoint(st, cx1, cy1);
+					this._notePoint(st, cx2, cy2);
+					this._notePoint(st, x, y);
+				}
+			}
+			this._flushOpenShaderFill();
+			return;
+		}
 		//@ts-ignore
 		this.adaptee.drawPath(cmdArr, dataArr, winding);
 	}
@@ -371,6 +743,11 @@ export class Graphics extends ASObject implements IAssetAdapter {
 
 		if (display.GraphicsBitmapFill.axIsType(item)) {
 			this.beginBitmapFill(item.bitmapData, item.matrix, item.repeat, item.smooth);
+			return;
+		}
+
+		if (display.GraphicsShaderFill && display.GraphicsShaderFill.axIsType(item)) {
+			this.beginShaderFill(item.shader, item.matrix);
 			return;
 		}
 

@@ -16,6 +16,7 @@ import { DisplayObjectContainer } from './display/DisplayObjectContainer';
 import { FrameLabel } from './display/FrameLabel';
 import { Graphics } from './display/Graphics';
 import { GraphicsPath } from './display/GraphicsPath';
+import { GraphicsShaderFill } from './display/GraphicsShaderFill';
 import { GraphicsSolidFill } from './display/GraphicsSolidFill';
 import { GraphicsEndFill } from './display/GraphicsEndFill';
 import { GraphicsGradientFill } from './display/GraphicsGradientFill';
@@ -28,6 +29,13 @@ import { LoaderInfo } from './display/LoaderInfo';
 import { MovieClip } from './display/MovieClip';
 import { NativeMenuItem } from './display/NativeMenuItem';
 import { Scene } from './display/Scene';
+import { Shader } from './display/Shader';
+import { ShaderData } from './display/ShaderData';
+import { ShaderInput } from './display/ShaderInput';
+import { ShaderJob } from './display/ShaderJob';
+import { ShaderParameter } from './display/ShaderParameter';
+import { ShaderParameterType } from './display/ShaderParameterType';
+import { ShaderPrecision } from './display/ShaderPrecision';
 import { Shape } from './display/Shape';
 import { SimpleButton } from './display/SimpleButton';
 import { Sprite } from './display/Sprite';
@@ -132,6 +140,7 @@ import { DropShadowFilter } from './filters/DropShadowFilter';
 import { GlowFilter } from './filters/GlowFilter';
 import { GradientBevelFilter } from './filters/GradientBevelFilter';
 import { GradientGlowFilter } from './filters/GradientGlowFilter';
+import { ShaderFilter } from './filters/ShaderFilter';
 
 import { NumberFormatter } from './globalization/NumberFormatter';
 
@@ -279,7 +288,7 @@ export function initLink() {
 	M('flash.display.GraphicsPath', GraphicsPath);
 	//M('flash.display.GraphicsPathCommand', GraphicsPathCommand);
 	//M('flash.display.GraphicsPathWinding', GraphicsPathWinding);
-	//M('flash.display.GraphicsShaderFill', GraphicsShaderFill);
+	M('flash.display.GraphicsShaderFill', GraphicsShaderFill);
 	M('flash.display.GraphicsSolidFill', GraphicsSolidFill);
 	M('flash.display.GraphicsStroke', GraphicsStroke);
 	M('flash.display.GraphicsTrianglePath', GraphicsTrianglePath);
@@ -307,13 +316,13 @@ export function initLink() {
 	M('flash.display.Scene', Scene);
 	//M('flash.display.Screen', Screen);//AIR
 	//M('flash.display.ScreenMode', ScreenMode);//AIR
-	//M('flash.display.Shader', Shader);
-	//M('flash.display.ShaderData', ShaderData);
-	//M('flash.display.ShaderInput', ShaderInput);
-	//M('flash.display.ShaderJob', ShaderJob);
-	//M('flash.display.ShaderParameter', ShaderParameter);
-	//M('flash.display.ShaderParameterType', ShaderParameterType);
-	//M('flash.display.ShaderPrecision', ShaderPrecision);
+	M('flash.display.Shader', Shader);
+	M('flash.display.ShaderData', ShaderData);
+	M('flash.display.ShaderInput', ShaderInput);
+	M('flash.display.ShaderJob', ShaderJob);
+	M('flash.display.ShaderParameter', ShaderParameter);
+	M('flash.display.ShaderParameterType', ShaderParameterType);
+	M('flash.display.ShaderPrecision', ShaderPrecision);
 	M('flash.display.Shape', Shape);
 	M('flash.display.SimpleButton', SimpleButton);
 	//M('flash.display.SpreadMethod', SpreadMethod);
@@ -468,7 +477,7 @@ export function initLink() {
 	M('flash.filters.GlowFilter', GlowFilter);
 	M('flash.filters.GradientBevelFilter', GradientBevelFilter);
 	M('flash.filters.GradientGlowFilter', GradientGlowFilter);
-	//M('flash.filters.ShaderFilter', ShaderFilter);
+	M('flash.filters.ShaderFilter', ShaderFilter);
 
 	M('flash.geom.ColorTransform', ColorTransform);
 	M('flash.geom.Matrix', Matrix);

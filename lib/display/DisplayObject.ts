@@ -18,6 +18,7 @@ import { SecurityDomain } from '../SecurityDomain';
 import { AVMStage } from '@awayfl/swf-loader';
 import { FilterBuilder } from '../filters/FilterBuilder';
 import { BitmapFilter } from '../filters/BitmapFilter';
+import { ShaderFilter, ShaderFilterSnapshot } from '../filters/ShaderFilter';
 
 type gASArray<T> = ASArray & {value: T };
 const _v = new AwayPoint();
@@ -77,6 +78,7 @@ export class DisplayObject extends EventDispatcher implements IDisplayObjectAdap
 
 	private _transform: Transform;
 	private _filters: gASArray<BitmapFilter>;
+	public _shaderFilterSnapshots: ShaderFilterSnapshot[] = null;
 
 	// hack for TFL to return correct width / height for TextLine
 	public _forceWidth: number = 0;
@@ -714,8 +716,27 @@ export class DisplayObject extends EventDispatcher implements IDisplayObjectAdap
 			return;
 
 		this._filters = value;
+		const awayFilters: any[] = [];
+		let shaderSnaps: ShaderFilterSnapshot[] = null;
+		if (value && value.value) {
+			const arr = value.value;
+			for (let i = 0; i < arr.length; i++) {
+				const f = arr[i];
+				if ((<SecurityDomain> this.sec).flash.filters.ShaderFilter.axIsType(f)) {
+					const snap = (<ShaderFilter> f)._createSnapshot();
+					if (snap) {
+						if (!shaderSnaps) shaderSnaps = [];
+						shaderSnaps.push(snap);
+					}
+				} else if (f) {
+					const af = f.toAwayObject();
+					if (af) awayFilters.push(af);
+				}
+			}
+		}
+		this._shaderFilterSnapshots = shaderSnaps;
 		//@ts-ignore
-		(<AwayDisplayObject> this._adaptee).filters = value?.value.map((e) => e.toAwayObject());
+		(<AwayDisplayObject> this._adaptee).filters = awayFilters.length > 0 ? awayFilters : null;
 	}
 
 	/**
