@@ -55,7 +55,6 @@ function runShaderJob(
 }
 
 export class ShaderJob extends EventDispatcher {
-	public static axClass: typeof ShaderJob;
 	public static classInitializer: any = null;
 	public static classSymbols: string[] = null;
 	public static instanceSymbols: string[] = null;

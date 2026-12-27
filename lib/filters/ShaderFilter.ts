@@ -201,6 +201,9 @@ export class ShaderFilter extends BitmapFilter {
 			topExt: snap.topExt,
 			rightExt: snap.rightExt,
 			bottomExt: snap.bottomExt,
+			// outCoord (0,0) is the input top-left, as on the CPU path.
+			offsetX: -snap.leftExt,
+			offsetY: -snap.topExt,
 		};
 	}
 }
