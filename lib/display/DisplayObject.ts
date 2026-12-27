@@ -723,10 +723,15 @@ export class DisplayObject extends EventDispatcher implements IDisplayObjectAdap
 			for (let i = 0; i < arr.length; i++) {
 				const f = arr[i];
 				if ((<SecurityDomain> this.sec).flash.filters.ShaderFilter.axIsType(f)) {
-					const snap = (<ShaderFilter> f)._createSnapshot();
-					if (snap) {
-						if (!shaderSnaps) shaderSnaps = [];
-						shaderSnaps.push(snap);
+					const af = f.toAwayObject();
+					if (af) {
+						awayFilters.push(af);
+					} else {
+						const snap = (<ShaderFilter> f)._createSnapshot();
+						if (snap) {
+							if (!shaderSnaps) shaderSnaps = [];
+							shaderSnaps.push(snap);
+						}
 					}
 				} else if (f) {
 					const af = f.toAwayObject();

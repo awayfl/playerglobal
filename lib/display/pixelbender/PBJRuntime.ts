@@ -93,7 +93,7 @@ export function shaderInputToSampler(
 			out[o + 2] = channels >= 3 ? src[sp++] : 0;
 			out[o + 3] = channels >= 4 ? src[sp++] : 1;
 		}
-		return { width: w, height: h, channels, data: out };
+		return { width: w, height: h, channels, data: out, isFloat: true };
 	}
 
 	if (sec.flash.utils.ByteArray.axIsType(input)) {
@@ -123,7 +123,7 @@ export function shaderInputToSampler(
 			out[o + 3] = channels >= 4 ? dv.getFloat32(bp, true) : 1;
 			if (channels >= 4) bp += 4;
 		}
-		return { width: w, height: h, channels, data: out };
+		return { width: w, height: h, channels, data: out, isFloat: true };
 	}
 
 	sec.throwError('ArgumentError', PBJErrors.FragmentInputMissing, name);
@@ -247,6 +247,65 @@ export function writeOutputToBitmapData(
 				argb[dp + 1] = Math.round(clamp01(r) * 255);
 				argb[dp + 2] = Math.round(clamp01(g) * 255);
 				argb[dp + 3] = Math.round(clamp01(b) * 255);
+			}
+			dp += 4;
+		}
+	}
+
+	adaptee.setPixels(new AwayRectangle(x0, y0, cw, ch), argb);
+}
+
+// Write premultiplied RGBA8 WebGL readback into a BitmapData region (unmultiplied ARGB).
+export function writeRGBA8ToBitmapData(
+	rgba: Uint8Array,
+	outChannels: number,
+	width: number,
+	height: number,
+	dst: BitmapData,
+	dx: number = 0,
+	dy: number = 0
+): void {
+	const adaptee = dst.adaptee;
+	const dstW = adaptee.width;
+	const dstH = adaptee.height;
+
+	const x0 = Math.max(0, dx);
+	const y0 = Math.max(0, dy);
+	const x1 = Math.min(dstW, dx + width);
+	const y1 = Math.min(dstH, dy + height);
+	const cw = x1 - x0;
+	const ch = y1 - y0;
+	if (cw <= 0 || ch <= 0) return;
+
+	const argb = new Uint8ClampedArray(cw * ch * 4);
+	let dp = 0;
+
+	for (let y = y0; y < y1; y++) {
+		const sy = y - dy;
+		for (let x = x0; x < x1; x++) {
+			const sx = x - dx;
+			const sp = (sy * width + sx) * 4;
+			const rPm = rgba[sp];
+			const gPm = rgba[sp + 1];
+			const bPm = rgba[sp + 2];
+
+			if (outChannels >= 4) {
+				const aByte = rgba[sp + 3];
+				argb[dp] = aByte;
+				if (aByte === 0) {
+					argb[dp + 1] = 0;
+					argb[dp + 2] = 0;
+					argb[dp + 3] = 0;
+				} else {
+					argb[dp + 1] = rPm >= aByte ? 255 : Math.round((rPm * 255) / aByte);
+					argb[dp + 2] = gPm >= aByte ? 255 : Math.round((gPm * 255) / aByte);
+					argb[dp + 3] = bPm >= aByte ? 255 : Math.round((bPm * 255) / aByte);
+				}
+			} else {
+				argb[dp] = 255;
+				argb[dp + 1] = rPm;
+				argb[dp + 2] = gPm;
+				argb[dp + 3] = bPm;
 			}
 			dp += 4;
 		}

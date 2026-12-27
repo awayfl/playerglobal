@@ -20,7 +20,8 @@ import { ASArray, GenericVector, AXClass } from '@awayfl/avm2';
 import { BitmapData } from './BitmapData';
 import { Shader } from './Shader';
 import { evaluatePBJ } from './pixelbender/PBJEvaluator';
-import { PBJJobSnapshot, snapshotShader, writeOutputToBitmapData } from './pixelbender/PBJRuntime';
+import { PBJJobSnapshot, snapshotShader, writeOutputToBitmapData, writeRGBA8ToBitmapData } from './pixelbender/PBJRuntime';
+import { evaluatePBJWebGLRGBA8 } from './pixelbender/PBJWebGL';
 import { pbjTypeComponentCount } from './pixelbender/PBJParser';
 import { LoaderInfo } from './LoaderInfo';
 import { TriangleCulling } from './TriangleCulling';
@@ -350,7 +351,7 @@ export class Graphics extends ASObject implements IAssetAdapter {
 				(st.mb * st.mtx - st.ma * st.mty) / det
 			];
 		}
-		const out = evaluatePBJ(snap.program, {
+		const evalOpts = {
 			width: w,
 			height: h,
 			offsetX: bx,
@@ -359,8 +360,14 @@ export class Graphics extends ASObject implements IAssetAdapter {
 			samplers: snap.samplers,
 			params: snap.params,
 			coordTransform
-		});
-		writeOutputToBitmapData(out, channels, w, h, bmp, 0, 0);
+		};
+		const rgba = evaluatePBJWebGLRGBA8(snap.program, evalOpts);
+		if (rgba !== null) {
+			writeRGBA8ToBitmapData(rgba, channels, w, h, bmp, 0, 0);
+		} else {
+			const out = evaluatePBJ(snap.program, evalOpts);
+			writeOutputToBitmapData(out, channels, w, h, bmp, 0, 0);
+		}
 		for (let y = 0; y < h; y++) {
 			for (let x = 0; x < w; x++) {
 				const c = cover[y * w + x];
