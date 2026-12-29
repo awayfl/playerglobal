@@ -1,7 +1,8 @@
 import { EventDispatcher } from '../events/EventDispatcher';
 import { axCoerceString, ASArray, ASObject } from '@awayfl/avm2';
-import { somewhatImplemented, release, notImplemented } from '@awayfl/swf-loader';
+import { somewhatImplemented, release } from '@awayfl/swf-loader';
 import { Responder } from './Responder';
+import { SecurityDomain } from '../SecurityDomain';
 
 /**
  * Copyright 2014 Mozilla Foundation
@@ -20,34 +21,66 @@ import { Responder } from './Responder';
  */
 // Class: NetConnection
 
+export const NOT_CONNECTED = { code: 2126, message: 'NetConnection object must be connected.' };
+const ZERO_NONCE = '0000000000000000000000000000000000000000000000000000000000000000';
+
+export function dispatchNetStatus(target: EventDispatcher, code: string, level: string = 'status',
+	description: string = null): void {
+	const sec = <SecurityDomain> target.sec;
+	const info: any = { code: code, level: level };
+	if (description != null)
+		info.description = description;
+	try {
+		target.dispatchEvent(new sec.flash.events.NetStatusEvent('netStatus', false, false, sec.createObjectFromJS(info)));
+	} catch (e) {
+		console.error('[NetStatusEvent] ' + code, e);
+	}
+}
+
 export class NetConnection extends EventDispatcher {
 
 	// Called whenever the class is initialized.
 	static classInitializer: any = null;
+	static forceNativeConstructor: boolean = true;
+
+	private _connected: boolean;
+	private _uri: string;
+	private _client: ASObject;
+	private _objectEncoding: number /*uint*/;
+	private _proxyType: string;
+	private _maxPeerConnections: number /*uint*/;
+	public _streams: { close(): void }[];
 
 	constructor () {
 		super();
 		this._connected = false;
+		this._uri = null;
+		this._client = <any> this;
 		this._proxyType = 'none';
 		this._objectEncoding = NetConnection.defaultObjectEncoding;
-		this._usingTLS = false;
-
-		//Telemetry.instance.reportTelemetry({topic: 'feature', feature: Telemetry.Feature.NETCONNECTION_FEATURE});
+		this._maxPeerConnections = 8;
+		this._streams = [];
 	}
-
-	// JS -> AS Bindings
 
 	close() {
-		this.invoke(1);
+		if (this._uri == null)
+			return;
+		const wasConnected = this._connected;
+		this._connected = false;
+		this._uri = null;
+		const streams = this._streams.slice();
+		for (let i = 0; i < streams.length; i++)
+			streams[i].close();
+		if (wasConnected)
+			dispatchNetStatus(this, 'NetConnection.Connect.Closed');
 	}
 
-	addHeader(operation: string, mustUnderstand: Boolean = false, param: any = null): void {
-		this._invoke(3, [axCoerceString(operation), !!mustUnderstand, param]);
+	addHeader(_operation: string, _mustUnderstand: Boolean = false, _param: any = null): void {
+		release || somewhatImplemented('public flash.net.NetConnection::addHeader');
 	}
 
-	call(command: string, responder: Responder /* more args can be provided */): void {
-		arguments[0] = axCoerceString(command);
-		this._invoke(2, <any>arguments);
+	call(_command: string, _responder: Responder /* more args can be provided */): void {
+		release || somewhatImplemented('public flash.net.NetConnection::call');
 	}
 
 	// AS -> JS Bindings
@@ -61,24 +94,6 @@ export class NetConnection extends EventDispatcher {
 		NetConnection._defaultObjectEncoding = version;
 	}
 
-	private _connected: boolean;
-	private _uri: string;
-	private _client: ASObject;
-	private _objectEncoding: number /*uint*/;
-	private _proxyType: string;
-	private _connectedProxyType: string;
-	private _usingTLS: boolean;
-	private _protocol: string;
-	private _maxPeerConnections: number /*uint*/;
-	private _nearID: string;
-	private _farID: string;
-	private _nearNonce: string;
-	private _farNonce: string;
-	private _unconnectedPeerStreams: ASArray;
-
-	private _rtmpConnection: any;//RtmpJs.BaseTransport;
-	private _rtmpCreateStreamCallbacks: Function[];
-
 	get connected(): boolean {
 		return this._connected;
 	}
@@ -88,76 +103,22 @@ export class NetConnection extends EventDispatcher {
 	}
 
 	connect(command: string): void {
-		/*
-    command = axCoerceString(command);
-
-    release || somewhatImplemented("public flash.net.NetConnection::connect");
-    this._uri = command;
-    if (!command) {
-      this._connected = true;
-      this.dispatchEvent(new NetStatusEvent(NetStatusEvent.NET_STATUS, false, false,
-        this.sec.createObjectFromJS({ level : 'status', code : 'NetConnection.Connect.Success'})));
-    } else {
-      var parsedURL = RtmpJs.parseConnectionString(command);
-      if (!parsedURL || !parsedURL.host ||
-          (parsedURL.protocol !== 'rtmp' && parsedURL.protocol !== 'rtmpt' && parsedURL.protocol !== 'rtmps')) {
-        this.dispatchEvent(new NetStatusEvent(NetStatusEvent.NET_STATUS, false, false,
-          this.sec.createObjectFromJS({ level : 'status', code : 'NetConnection.Connect.Failed'})));
-        return;
-      }
-
-      var service: IRootElementService = this.sec.player;
-
-      var rtmpProps = this.sec.createObjectFromJS({
-        app: parsedURL.app,
-        flashver: Capabilities.version,
-        swfUrl: service.swfUrl,
-        tcUrl: command,
-        fpad: false,
-        audioCodecs: 0x0FFF,
-        videoCodecs: 0x00FF,
-        videoFunction: 1,
-        pageUrl: service.pageUrl || service.swfUrl,
-        objectEncoding: 0
-      });
-
-      this._protocol = parsedURL.protocol;
-
-      var secured = parsedURL.protocol === 'rtmps' ||
-                    (parsedURL.protocol === 'rtmpt' && (parsedURL.port === 443 || parsedURL.port === 8443));
-      this._usingTLS = secured;
-      var rtmpConnection: RtmpJs.BaseTransport = parsedURL.protocol === 'rtmp' || parsedURL.protocol === 'rtmps' ?
-        new RtmpJs.Browser.RtmpTransport({ host: parsedURL.host, port: parsedURL.port || 1935, ssl: secured }) :
-        new RtmpJs.Browser.RtmptTransport({ host: parsedURL.host, port: parsedURL.port || 80, ssl: secured });
-      this._rtmpConnection = rtmpConnection;
-      this._rtmpCreateStreamCallbacks = [null, null]; // reserve first two
-
-      rtmpConnection.onresponse = function (e) {
-        //
-      };
-      rtmpConnection.onevent = function (e) {
-        //
-      };
-      rtmpConnection.onconnected = function (e) {
-        this._connected = true;
-        this.dispatchEvent(new this.sec.flash.events.NetStatusEvent(events.NetStatusEvent.NET_STATUS,
-          false, false,
-          this.sec.createObjectFromJS({ level : 'status', code : 'NetConnection.Connect.Success'})));
-      }.bind(this);
-      rtmpConnection.onstreamcreated = function (e) {
-        console.log('#streamcreated: ' + e.streamId);
-        var callback = this._rtmpCreateStreamCallbacks[e.transactionId];
-        delete this._rtmpCreateStreamCallbacks[e.transactionId];
-        callback(e.stream, e.streamId);
-      }.bind(this);
-      rtmpConnection.connect(rtmpProps);
-    }*/
-	}
-
-	_createRtmpStream(callback) {
-		const transactionId = this._rtmpCreateStreamCallbacks.length;
-		this._rtmpCreateStreamCallbacks[transactionId] = callback;
-		this._rtmpConnection.createStream(transactionId, null);
+		command = axCoerceString(command);
+		this.close();
+		if (command == null) {
+			this._uri = 'null';
+			this._connected = true;
+			dispatchNetStatus(this, 'NetConnection.Connect.Success');
+			return;
+		}
+		this._uri = command;
+		// HTTP remoting connects silently; RTMP is not supported
+		if (/^rtm/i.test(command)) {
+			setTimeout(() => {
+				if (this._uri === command)
+					dispatchNetStatus(this, 'NetConnection.Connect.Failed', 'error');
+			}, 0);
+		}
 	}
 
 	get client(): ASObject {
@@ -173,9 +134,7 @@ export class NetConnection extends EventDispatcher {
 	}
 
 	set objectEncoding(version: number /*uint*/) {
-		version = version >>> 0;
-		release || somewhatImplemented('public flash.net.NetConnection::set objectEncoding');
-		this._objectEncoding = version;
+		this._objectEncoding = version >>> 0;
 	}
 
 	get proxyType(): string {
@@ -183,77 +142,59 @@ export class NetConnection extends EventDispatcher {
 	}
 
 	set proxyType(ptype: string) {
-		ptype = axCoerceString(ptype);
-		release || somewhatImplemented('public flash.net.NetConnection::set proxyType');
-		this._proxyType = ptype;
+		this._proxyType = axCoerceString(ptype);
+	}
+
+	private _check(): void {
+		if (!this._connected)
+			this.sec.throwError('ArgumentError', NOT_CONNECTED);
 	}
 
 	get connectedProxyType(): string {
-		release || notImplemented('public flash.net.NetConnection::get connectedProxyType');
-		return this._connectedProxyType;
+		this._check();
+		return 'none';
 	}
 
 	get usingTLS(): boolean {
-		return this._usingTLS;
+		this._check();
+		return false;
 	}
 
 	get protocol(): string {
-		return this._protocol;
+		this._check();
+		return 'rtmp';
 	}
 
 	get maxPeerConnections(): number /*uint*/ {
-		release || notImplemented('public flash.net.NetConnection::get maxPeerConnections');
 		return this._maxPeerConnections;
 	}
 
 	set maxPeerConnections(maxPeers: number /*uint*/) {
-		maxPeers = maxPeers >>> 0;
-		release || notImplemented('public flash.net.NetConnection::set maxPeerConnections');
-		this._maxPeerConnections = maxPeers;
+		this._maxPeerConnections = maxPeers >>> 0;
 	}
 
 	get nearID(): string {
-		release || notImplemented('public flash.net.NetConnection::get nearID');
-		return this._nearID;
+		this._check();
+		return '';
 	}
 
 	get farID(): string {
-		release || notImplemented('public flash.net.NetConnection::get farID');
-		return this._farID;
+		this._check();
+		return '';
 	}
 
 	get nearNonce(): string {
-		release || notImplemented('public flash.net.NetConnection::get nearNonce');
-		return this._nearNonce;
+		this._check();
+		return ZERO_NONCE;
 	}
 
 	get farNonce(): string {
-		release || notImplemented('public flash.net.NetConnection::get farNonce');
-		return this._farNonce;
+		this._check();
+		return ZERO_NONCE;
 	}
 
 	get unconnectedPeerStreams(): ASArray {
-		release || notImplemented('public flash.net.NetConnection::get unconnectedPeerStreams');
-		return this._unconnectedPeerStreams;
+		this._check();
+		return this.sec.createArrayUnsafe([]);
 	}
-
-	invoke(index: number /*uint*/): any {
-		index = index >>> 0;
-		return this._invoke(index, Array.prototype.slice.call(arguments, 1));
-	}
-
-	private _invoke(index: number, args: any[]): any {
-		let simulated = false;
-		let result;
-		switch (index) {
-			case 1: // close
-			case 2: // call, e.g. with ('createStream', <Responder>)
-				simulated = true;
-				break;
-		}
-		(simulated ? somewhatImplemented : notImplemented)(
-			'private flash.net.NetConnection::_invoke (' + index + ')');
-		return result;
-	}
-
 }
