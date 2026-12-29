@@ -891,7 +891,14 @@ export class TextField extends InteractiveObject {
 	}
 
 	public set text (value: string) {
-		(<AwayTextField> this._adaptee).text = value;
+		const textField: AwayTextField = <AwayTextField> this._adaptee;
+		const stored: string = textField.text;
+
+		// preserve formatting when the normalized text returned by the getter is assigned back
+		if (value !== stored && value === this.text)
+			value = stored;
+
+		textField.text = value;
 	}
 
 	/**
