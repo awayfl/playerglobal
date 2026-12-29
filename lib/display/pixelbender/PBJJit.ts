@@ -182,11 +182,16 @@ function build(p: PBJProgram): PBJJitKernel | null {
 				if (!(texCh[ti] >= 1 && texCh[ti] <= 4)) return null;
 				if (texUsed.indexOf(ti) < 0) texUsed.push(ti);
 				cost += 3;
-				body.push('x=M.min(M.max(' + fs(0) + ',0),w' + ti + '-1)|0;y=M.min(M.max(' + fs(1) + ',0),h' + ti + '-1)|0;');
+				const u = fs(0), v = fs(1);
+				// NaN coordinates must return NaN, as in the interpreter.
+				const nan = D.map((_, k) => fd(k) + '=NaN;').join('');
+				body.push('if(' + u + '!==' + u + '||' + v + '!==' + v + '){' + nan + '}else{');
+				body.push('x=M.min(M.max(' + u + ',0),w' + ti + '-1)|0;y=M.min(M.max(' + v + ',0),h' + ti + '-1)|0;');
 				body.push('o=(y*w' + ti + '+x)*s' + ti + ';');
 				for (let k = 0; k < n; k++) {
 					body.push(fd(k) + '=' + (k < texCh[ti] ? 'F(d' + ti + '[o+' + k + '])' : (k === 3 ? '1' : '0')) + ';');
 				}
+				body.push('}');
 				continue;
 			}
 			case PBJOpcode.SEL: {
