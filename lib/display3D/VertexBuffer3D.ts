@@ -1,5 +1,7 @@
 import { ASObject, ByteArray, Float64Vector } from '@awayfl/avm2';
 
+let _uploadScratch: Float32Array = null;
+
 export class VertexBuffer3D extends ASObject {
 	static classInitializer: any = null;
 	static axClass: typeof VertexBuffer3D;
@@ -37,7 +39,8 @@ export class VertexBuffer3D extends ASObject {
 		if (!this._buffer || !data || numVertices <= 0) return;
 		const count = (numVertices | 0) * this._data32PerVertex;
 		const view = (data as any)._view ? (data as any)._view() : null;
-		const f32 = new Float32Array(count);
+		if (!_uploadScratch || _uploadScratch.length < count) _uploadScratch = new Float32Array(count);
+		const f32 = _uploadScratch;
 		if (view) {
 			for (let i = 0; i < count; i++) {
 				f32[i] = view[i];
@@ -48,8 +51,15 @@ export class VertexBuffer3D extends ASObject {
 			}
 		}
 		const gl = this._gl;
+		const offset = (startVertex | 0) * this._data32PerVertex * 4;
 		gl.bindBuffer(gl.ARRAY_BUFFER, this._buffer);
-		gl.bufferSubData(gl.ARRAY_BUFFER, (startVertex | 0) * this._data32PerVertex * 4, f32);
+		if (f32.length === count) {
+			gl.bufferSubData(gl.ARRAY_BUFFER, offset, f32);
+		} else if (typeof WebGL2RenderingContext !== 'undefined' && gl instanceof WebGL2RenderingContext) {
+			gl.bufferSubData(gl.ARRAY_BUFFER, offset, f32, 0, count);
+		} else {
+			gl.bufferSubData(gl.ARRAY_BUFFER, offset, f32.subarray(0, count));
+		}
 	}
 
 	public uploadFromByteArray(
