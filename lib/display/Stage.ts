@@ -1101,8 +1101,9 @@ export class Stage extends DisplayObjectContainer {
 	}
 
 	public willTrigger() {return super.willTrigger();}
-	public dispatchEvent(event: Event): boolean {
-		return super.dispatchEvent(event);
+	// keep the flags so mouse and bubbled events retain their original target
+	public dispatchEvent(event: Event, comesFromAway: boolean = false, fromBubble: boolean = false): boolean {
+		return super.dispatchEvent(event, comesFromAway, fromBubble);
 	}
 	//____________________________________
 
