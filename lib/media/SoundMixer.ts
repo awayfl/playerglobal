@@ -1,8 +1,13 @@
-import { somewhatImplemented, release, notImplemented, isNullOrUndefined } from '@awayfl/swf-loader';
-import { ByteArray, ASObject } from '@awayfl/avm2';
+import { ByteArray, ASObject, Errors } from '@awayfl/avm2';
 import { SoundTransform } from './SoundTransform';
 import { MovieClip as AwayMovieClip } from '@awayjs/scene';
 import { AudioManager } from '@awayjs/core';
+import { AudioMixer } from './audio/AudioMixer';
+
+const spectrum = new Float32Array(512);
+const spectrumBytes = new ArrayBuffer(2048);
+const spectrumView = new DataView(spectrumBytes);
+const STRETCH_ERROR = { code: 2027, message: 'Parameter %1 must be a non-negative number; got %2.' };
 
 /**
  * Copyright 2014 Mozilla Foundation
@@ -25,6 +30,7 @@ export interface ISoundSource {
 	soundTransform: SoundTransform;
 	updateSoundLevels(volume: number);
 	stopSound();
+	refreshSoundLevels?(): void;
 }
 
 export class SoundMixer extends ASObject {
@@ -44,80 +50,83 @@ export class SoundMixer extends ASObject {
 
 	private static _masterVolume = 1;
 	private static _registeredSoundSources: ISoundSource[] = [];
-	private static _bufferTime = 0;
+	private static _bufferTime = 5;
 	static _soundTransform: SoundTransform;
-	// static _audioPlaybackMode: string;
-	// static _useSpeakerphoneForVoice: boolean;
+	private static _audioPlaybackMode: string = 'ambient';
+	private static _useSpeakerphoneForVoice: boolean = false;
 
 	static get bufferTime(): number /*int*/ {
-		release || notImplemented('public flash.media.SoundMixer::get bufferTime');
 		return SoundMixer._bufferTime;
 	}
 
 	static set bufferTime(bufferTime: number /*int*/) {
-		release || somewhatImplemented('public flash.media.SoundMixer::set bufferTime');
 		SoundMixer._bufferTime = bufferTime | 0;
 	}
 
 	static get soundTransform(): SoundTransform {
-		release || somewhatImplemented('public flash.media.SoundMixer::get soundTransform');
-		return isNullOrUndefined(SoundMixer._soundTransform) ?
-			new SoundTransform() :
-			new SoundTransform(SoundMixer._soundTransform.volume,
-				SoundMixer._soundTransform.pan);
+		return SoundTransform._copy(SoundMixer._soundTransform, this.sec);
 	}
 
 	static set soundTransform(sndTransform: SoundTransform) {
-		release || somewhatImplemented('public flash.media.SoundMixer::set soundTransform');
-		SoundMixer._soundTransform = isNullOrUndefined(sndTransform) ?
-			new SoundTransform() :
-			sndTransform;
+		SoundMixer._soundTransform = SoundTransform._copy(sndTransform, this.sec);
+		AudioMixer.master = SoundTransform._gains(SoundMixer._soundTransform,
+			SoundTransform._volume(SoundMixer._soundTransform));
 		SoundMixer._updateAllSoundSources();
+		const sources = SoundMixer._registeredSoundSources;
+		for (let i = 0; i < sources.length; i++) {
+			if (sources[i].refreshSoundLevels)
+				sources[i].refreshSoundLevels();
+		}
 	}
 
 	static get audioPlaybackMode(): string {
-		release || notImplemented('public flash.media.SoundMixer::get audioPlaybackMode'); return;
-		// return SoundMixer._audioPlaybackMode;
+		return SoundMixer._audioPlaybackMode;
 	}
 
-	static set audioPlaybackMode(_value: string) {
-		release || notImplemented('public flash.media.SoundMixer::set audioPlaybackMode'); return;
-		// SoundMixer._audioPlaybackMode = value;
+	static set audioPlaybackMode(value: string) {
+		SoundMixer._audioPlaybackMode = value;
 	}
 
 	static get useSpeakerphoneForVoice(): boolean {
-		release || notImplemented('public flash.media.SoundMixer::get useSpeakerphoneForVoice'); return;
-		// return SoundMixer._useSpeakerphoneForVoice;
+		return SoundMixer._useSpeakerphoneForVoice;
 	}
 
-	static set useSpeakerphoneForVoice(_value: boolean) {
-		release || notImplemented('public flash.media.SoundMixer::set useSpeakerphoneForVoice'); return;
-		// SoundMixer._useSpeakerphoneForVoice = value;
+	static set useSpeakerphoneForVoice(value: boolean) {
+		SoundMixer._useSpeakerphoneForVoice = !!value;
 	}
 
 	static stopAll(): void {
-		SoundMixer._registeredSoundSources.forEach((e) => e.stopSound());
+		// stopping unregisters, so walk a copy
+		const sources = SoundMixer._registeredSoundSources.slice();
 		SoundMixer._registeredSoundSources = [];
+		sources.forEach((e) => e.stopSound());
 
 		AwayMovieClip.stopSounds();
 	}
 
 	static computeSpectrum(
 		outputArray: ByteArray,
-		_FFTMode: boolean = false,
-		_stretchFactor: number /*int*/ = 0
+		FFTMode: boolean = false,
+		stretchFactor: number /*int*/ = 0
 	): void {
-		release || somewhatImplemented('public flash.media.SoundMixer::static computeSpectrum');
-		// overwrite with 512 floats (random until spectrum analysis is supported)
+		if (!outputArray)
+			this.sec.throwError('TypeError', Errors.NullPointerError, 'sound');
+		stretchFactor = stretchFactor | 0;
+		if (stretchFactor < 0)
+			this.sec.throwError('RangeError', STRETCH_ERROR, 'stretchFactor', String(stretchFactor));
+
+		AudioMixer.computeSpectrum(spectrum, !!FFTMode, stretchFactor);
+		const little = outputArray.endian == 'littleEndian';
+		for (let i = 0; i < 512; i++)
+			spectrumView.setFloat32(i * 4, spectrum[i], little);
+		outputArray.length = 2048;
 		outputArray.position = 0;
-		for (let i = 0; i < 512; i++) {
-			outputArray.writeFloat(Math.random());
-		}
+		outputArray.writeRawBytes(new Uint8Array(spectrumBytes));
 		outputArray.position = 0;
 	}
 
 	static areSoundsInaccessible(): boolean {
-		release || notImplemented('public flash.media.SoundMixer::static areSoundsInaccessible'); return;
+		return false;
 	}
 
 	static _getMasterVolume(): number {
@@ -144,7 +153,7 @@ export class SoundMixer extends ASObject {
 	static _updateAllSoundSources() {
 		let volume = SoundMixer._getMasterVolume();
 		if (SoundMixer._soundTransform) {
-			volume *= SoundMixer._soundTransform.volume;
+			volume *= SoundTransform._volume(SoundMixer._soundTransform);
 		}
 
 		AudioManager.setVolume(volume, -1);
