@@ -4,7 +4,7 @@ import { ColorTransform } from './ColorTransform';
 import { Rectangle } from './Rectangle';
 import { Matrix3D } from './Matrix3D';
 import { release, notImplemented, AVMStage } from '@awayfl/swf-loader';
-import { PerspectiveProjection } from './PerspectiveProjection';
+import { PerspectiveProjection, PerspectiveProjectionData } from './PerspectiveProjection';
 import { DisplayObject } from '../display/DisplayObject';
 
 import { Transform as AwayTransform, ColorTransform as AwayColorTransform } from '@awayjs/core';
@@ -29,7 +29,7 @@ import { SecurityDomain } from '../SecurityDomain';
 export class Transform extends ASObject {
 	private _adaptee: AwayTransform;
 	private _displayObject: DisplayObject;
-	private _perspectiveProjection: PerspectiveProjection = null;
+	private _perspectiveProjection: PerspectiveProjectionData = null;
 
 	static classInitializer: any = null;
 
@@ -100,16 +100,31 @@ export class Transform extends ASObject {
 		// a root always has one, centred on the stage
 		if (!this._perspectiveProjection && this._displayObject.adaptee.isAVMScene) {
 			const stage: AVMStage = AVMStage.instance();
-			this._perspectiveProjection = new (<SecurityDomain> this.sec).flash.geom.PerspectiveProjection(
+			this._perspectiveProjection = new PerspectiveProjectionData(
 				55, stage.stageWidth / 2, stage.stageHeight / 2, stage.stageWidth);
 		}
 
-		return this._perspectiveProjection;
+		// each read returns a new wrapper over the same values
+		return this._perspectiveProjection
+			? new (<SecurityDomain> this.sec).flash.geom.PerspectiveProjection(this._perspectiveProjection)
+			: null;
 	}
 
 	public set perspectiveProjection(projection: PerspectiveProjection) {
+		if (!projection) {
+			this._perspectiveProjection = null;
+			return;
+		}
+
 		// Flash stores a copy, with focalLength based on the stage width
-		this._perspectiveProjection = projection ? new (<SecurityDomain> this.sec).flash.geom.PerspectiveProjection(
-			projection._fieldOfView, projection._centerX, projection._centerY, AVMStage.instance().stageWidth) : null;
+		const data: PerspectiveProjectionData = projection._data;
+		const width: number = AVMStage.instance().stageWidth;
+
+		// keep existing wrappers in sync
+		if (this._perspectiveProjection)
+			this._perspectiveProjection.set(data.fieldOfView, data.centerX, data.centerY, width);
+		else
+			this._perspectiveProjection =
+				new PerspectiveProjectionData(data.fieldOfView, data.centerX, data.centerY, width);
 	}
 }
