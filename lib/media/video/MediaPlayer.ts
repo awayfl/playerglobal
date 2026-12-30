@@ -10,6 +10,8 @@ export interface IMediaHost {
 	onEnded(): void;
 	onFrame(): void;
 	onScript(s: IFLVScript): void;
+	onFallback?(): boolean;
+	onCodecError?(): void;
 }
 
 // Shared media element handling
@@ -115,6 +117,14 @@ export abstract class MediaBase {
 			this.host.onScript(s[this.scriptIdx++]);
 	}
 
+	protected transferState(from: MediaBase): void {
+		this.scriptIdx = from.scriptIdx;
+		this.decodedFrames = from.decodedFrames;
+		this.image = from.image;
+		this.width = from.width;
+		this.height = from.height;
+	}
+
 	protected skipScripts(t: number): void {
 		if (!this.flv) return;
 		const s = this.flv.scripts;
@@ -180,8 +190,27 @@ export class HTMLMediaPlayer extends MediaBase {
 	private cors: boolean = true;
 	private src: string;
 
+	private continueAt: number = -1;
+
 	public get time(): number {
+		if (this.continueAt >= 0) return this.continueAt;
 		return this.el && this.ready ? this.el.currentTime : 0;
+	}
+
+	public get pendingFallback(): boolean {
+		return this.continueAt >= 0;
+	}
+
+	// Continue from a player that failed during playback
+	public continueFrom(from: MediaBase): void {
+		this.transferState(from);
+		this.continueAt = from.time;
+		const el = this.el;
+		el.addEventListener('loadedmetadata', () => {
+			if (this.closed || this.continueAt < 0) return;
+			const t = Math.max(0, this.duration ? Math.min(this.continueAt, this.duration) : this.continueAt);
+			if (t > 0) el.currentTime = t;
+		}, { once: true });
 	}
 
 	public get duration(): number {
@@ -294,6 +323,7 @@ export class HTMLMediaPlayer extends MediaBase {
 				this.image = createVideoImage(this.width, this.height, false);
 			}
 			this.progress();
+			this.continueAt = -1;
 			this.host.onReady();
 			if (this.closed) return;
 			this.capture(true);
@@ -360,6 +390,13 @@ export class HTMLMediaPlayer extends MediaBase {
 	}
 
 	public seek(t: number): number {
+		if (this.continueAt >= 0 && !this.ready) {
+			t = Math.max(0, this.duration ? Math.min(t, this.duration) : t);
+			this.continueAt = t;
+			this.skipScripts(t);
+			if (this.el && this.el.readyState >= 1) this.el.currentTime = t;
+			return t;
+		}
 		t = Math.max(0, this.duration ? Math.min(t, this.duration) : t);
 		this.skipScripts(t);
 		if (this.el) this.el.currentTime = t;
@@ -534,8 +571,8 @@ function hex(v: number): string {
 }
 
 // WebCodecs config from the AVCDecoderConfigurationRecord
-export function avcConfig(flv: FLVDemuxer): any {
-	const c = flv.avcConfig;
+export function avcConfig(flv: FLVDemuxer, c: Uint8Array = null): any {
+	if (!c) c = flv.video.length && flv.video[0].avcConfig ? flv.video[0].avcConfig : flv.avcConfig;
 	return {
 		codec: 'avc1.' + hex(c[1]) + hex(c[2]) + hex(c[3]),
 		description: c,
@@ -583,6 +620,7 @@ export class WebCodecsMediaPlayer extends MediaBase implements IMediaPlayer {
 	private showFirst: boolean = false;
 	private ctx: CanvasRenderingContext2D = null;
 	private failed: boolean = false;
+	private reconfiguring: boolean = false;
 
 	constructor(host: IMediaHost) {
 		super(host);
@@ -608,7 +646,7 @@ export class WebCodecsMediaPlayer extends MediaBase implements IMediaPlayer {
 			this.openDecoder();
 		} catch (e) {
 			console.warn('[NetStream] WebCodecs', e);
-			setTimeout(() => !this.closed && this.host.onError(), 0);
+			setTimeout(() => this.onDecoderError(e, this.serial), 0);
 			return;
 		}
 		setTimeout(() => {
@@ -636,7 +674,13 @@ export class WebCodecsMediaPlayer extends MediaBase implements IMediaPlayer {
 		if (this.closed || serial !== this.serial || this.failed) return;
 		this.failed = true;
 		console.warn('[NetStream] H.264 decode error', e);
-		this.host.onError();
+		clearInterval(this.timer);
+		this.timer = 0;
+		if (this.el) this.el.pause();
+		if (this.host.onFallback && this.host.onFallback()) return;
+		if (this.closed) return;
+		if (this.streaming && this.host.onCodecError) this.host.onCodecError();
+		else this.host.onError();
 	}
 
 	private onOutput(frame: any, serial: number): void {
@@ -698,11 +742,11 @@ export class WebCodecsMediaPlayer extends MediaBase implements IMediaPlayer {
 	}
 
 	protected tick(): void {
-		if (this.closed || this.ended) return;
+		if (this.closed || this.ended || this.failed) return;
 		this.applyVolume();
 		this.advance();
 		this.runScripts(this.clock);
-		if (this.closed) return;
+		if (this.closed || this.failed) return;
 		this.feed();
 		this.present();
 		if (this.closed || this.streaming || this.paused || this.ended) return;
@@ -713,14 +757,46 @@ export class WebCodecsMediaPlayer extends MediaBase implements IMediaPlayer {
 		}
 	}
 
+	// Drain the previous segment before applying a new AVC sequence header
+	private reconfigure(c: Uint8Array): void {
+		const serial = this.serial;
+		const dec = this.dec;
+		this.reconfiguring = true;
+		const fail = (e: any) => {
+			if (this.closed || serial !== this.serial) return;
+			this.reconfiguring = false;
+			this.onDecoderError(e, serial);
+		};
+		try {
+			dec.flush().then(() => {
+				if (this.closed || this.failed || serial !== this.serial) return;
+				this.reconfiguring = false;
+				try {
+					this.cfg = avcConfig(this.flv, c);
+					dec.configure(this.cfg);
+				} catch (e) {
+					fail(e);
+					return;
+				}
+				if (this.ready) this.feed();
+			}, fail);
+		} catch (e) {
+			fail(e);
+		}
+	}
+
 	// Feed packets in decode order, keeping a small output queue
 	private feed(): void {
-		if (!this.dec || this.failed) return;
+		if (!this.dec || this.failed || this.reconfiguring) return;
 		const v = this.flv.video;
 		const Chunk = (<any> window).EncodedVideoChunk;
 		while (this.fed < v.length && this.queue.length < MAX_QUEUE && this.dec.decodeQueueSize < MAX_QUEUE) {
 			const tag = v[this.fed];
 			if (tag.time > this.clock + 1 && this.queue.length > 1) break;
+			if (tag.key && tag.data.length && tag.avcConfig && tag.avcConfig !== this.cfg.description) {
+				this.reconfigure(tag.avcConfig);
+				return;
+			}
 			this.fed++;
 			if (!tag.data.length) continue;
 			try {
@@ -834,6 +910,10 @@ export class WebCodecsMediaPlayer extends MediaBase implements IMediaPlayer {
 		this.flushed = false;
 		this.flushing = false;
 		this.failed = false;
+		this.reconfiguring = false;
+		this.fed = k >= 0 ? k : v.length;
+		if (k >= 0 && v[k].avcConfig)
+			this.cfg = avcConfig(this.flv, v[k].avcConfig);
 		// Drop pending output and start again from the keyframe
 		this.serial++;
 		try {
@@ -846,7 +926,6 @@ export class WebCodecsMediaPlayer extends MediaBase implements IMediaPlayer {
 		} catch (e) {
 			this.onDecoderError(e, this.serial);
 		}
-		this.fed = k >= 0 ? k : v.length;
 		this.showFirst = true;
 		this.feed();
 		return this.clock;
@@ -900,9 +979,10 @@ export function createFLVPlayer(
 			}
 			// appendBytes cannot use the MediaSource remux path
 			if (streaming) {
-				const p = new SoftwareMediaPlayer(host);
-				p.load(flv, size, true);
-				done(p);
+				console.warn('[NetStream] H.264 appendBytes requires WebCodecs VideoDecoder support');
+				done(null);
+				if (host.onCodecError) host.onCodecError();
+				else host.onError();
 				return;
 			}
 			let p: IMediaPlayer = null;

@@ -8,7 +8,8 @@ import { NetConnection, NOT_CONNECTED, dispatchNetStatus } from './NetConnection
 import { URLLoader } from './URLLoader';
 import { AMFDate } from '../media/video/AMF0Reader';
 import { FLVDemuxer, IFLVScript, isFLV } from '../media/video/FLVDemuxer';
-import { createFLVPlayer, HTMLMediaPlayer, IMediaHost, IMediaPlayer } from '../media/video/MediaPlayer';
+import { createFLVPlayer, createMSEPlayer, HTMLMediaPlayer, IMediaHost, IMediaPlayer,
+	WebCodecsMediaPlayer } from '../media/video/MediaPlayer';
 
 const NATIVE_EXT = /\.(mp4|m4v|m4a|mov|f4v|f4a|3gp|3g2|webm|ogv|ogg|mp3|aac)$/i;
 
@@ -142,6 +143,41 @@ export class NetStream extends EventDispatcher {
 			},
 			onError: () => {
 				if (live()) this._fail();
+			},
+			onFallback: () => {
+				if (!live()) return false;
+				const old = this._player;
+				// MediaSource remuxing needs the complete stream
+				if (!(old instanceof WebCodecsMediaPlayer) || old.streaming) return false;
+				const next = this._host();
+				let p: IMediaPlayer = null;
+				const fallback: IMediaHost = {
+					onReady: () => {
+						if (this._player !== p) return;
+						if (!old.ready) next.onReady();
+					},
+					onError: () => {
+						if (this._player === p) next.onError();
+					},
+					onEnded: next.onEnded,
+					onFrame: next.onFrame,
+					onScript: next.onScript
+				};
+				try {
+					p = createMSEPlayer(fallback, old.flv, old.bytesTotal);
+				} catch (e) {
+					console.warn('[NetStream]', e);
+				}
+				if (!p) return false;
+				(<HTMLMediaPlayer> p).continueFrom(old);
+				old.close();
+				this._use(p);
+				return true;
+			},
+			onCodecError: () => {
+				if (!live()) return;
+				this._release();
+				this._status('Codec.Error', 'error', 'H.264 video cannot be decoded for this stream');
 			},
 			onEnded: () => {
 				if (!live()) return;
@@ -311,7 +347,8 @@ export class NetStream extends EventDispatcher {
 
 	seek(offset: number): void {
 		offset = Math.max(0, +offset || 0);
-		if (!this._player || !this._player.ready) return;
+		const pending = this._player instanceof HTMLMediaPlayer && this._player.pendingFallback;
+		if (!this._player || (!this._player.ready && !pending)) return;
 		const gen = this._gen;
 		this._status('SeekStart.Notify', 'status', 'Start Seeking ' + Math.round(offset * 1000));
 		if (gen !== this._gen) return;
