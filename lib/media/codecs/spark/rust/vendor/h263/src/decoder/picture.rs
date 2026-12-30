@@ -23,7 +23,8 @@ pub struct DecodedPicture {
 
     /// The number of chroma samples per row of data.
     ///
-    /// May be rounded up to the nearest pixel.
+    /// Rounded up to whole macroblocks (padded coded size).
+    padded_luma_samples_per_row: usize,
     chroma_samples_per_row: usize,
 }
 
@@ -38,11 +39,13 @@ impl DecodedPicture {
     /// Invalid source formats will fail to generate a decoded picture.
     pub fn new(picture_header: Picture, format: SourceFormat) -> Option<Self> {
         let (w, h) = format.into_width_and_height()?;
-        let luma_samples = w as usize * h as usize;
-        let luma = vec![0; luma_samples];
+        // Pad to whole macroblocks so motion compensation can read the coded edge pixels
+        let pw = (w as usize + 15) & !15;
+        let ph = (h as usize + 15) & !15;
+        let luma = vec![0; pw * ph];
 
-        let chroma_w = (w as f32 / 2.0).ceil() as usize;
-        let chroma_h = (h as f32 / 2.0).ceil() as usize;
+        let chroma_w = pw / 2;
+        let chroma_h = ph / 2;
         let chroma_samples = chroma_w * chroma_h;
         let chroma_b = vec![0; chroma_samples];
         let chroma_r = vec![0; chroma_samples];
@@ -54,6 +57,7 @@ impl DecodedPicture {
             chroma_b,
             chroma_r,
             chroma_samples_per_row: chroma_w,
+            padded_luma_samples_per_row: pw,
         })
     }
 
@@ -87,8 +91,7 @@ impl DecodedPicture {
 
     /// Get how many luma samples exist per row.
     pub fn luma_samples_per_row(&self) -> usize {
-        let (w, _h) = self.format().into_width_and_height().unwrap();
-        w as usize
+        self.padded_luma_samples_per_row
     }
 
     /// Get how many chroma samples exist per row.

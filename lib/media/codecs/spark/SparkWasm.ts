@@ -4,10 +4,15 @@ import { IVideoDecoder, H263Decoder, registerVideoDecoderFactory } from '@awayfl
 // The file is looked up in this order:
 // 1. window.AWAYFL_SPARK_WASM_URL, if set
 // 2. next to the running script (TestPlayer.js, the UMD bundle, ...)
-// 3. the playerglobal package on unpkg, using the running playerglobal version
+// 3. the playerglobal package on unpkg, using the package version
 
 const WASM_FILE = 'spark.wasm';
-const PLAYERGLOBAL_VERSION: string = '0.2.479';
+// Updated by copyVersionToIndex on npm version
+export const PLAYERGLOBAL_VERSION: string = '0.2.479';
+
+// Max packets / bytes kept for replay while spark.wasm loads; beyond this the stream stays on the TS decoder
+const MAX_HISTORY_PACKETS = 256;
+const MAX_HISTORY_BYTES = 8 * 1024 * 1024;
 
 interface IWasmExports {
 	memory: WebAssembly.Memory;
@@ -163,6 +168,9 @@ export class SparkLazyDecoder implements IVideoDecoder {
 	private ts: H263Decoder = new H263Decoder();
 	private wasm: WasmSpark = null;
 	private history: Uint8Array[] = [];
+	private historyBytes: number = 0;
+	// Set when the replay history exceeds its cap; the stream then stays on the TS decoder
+	private keepTS: boolean = false;
 
 	constructor() {
 		loadSparkWasm();
@@ -192,7 +200,7 @@ export class SparkLazyDecoder implements IVideoDecoder {
 
 	// Switch to WASM once loaded, replaying everything decoded so far
 	private switchToWasm(): void {
-		if (this.wasm || !wasmExports) return;
+		if (this.wasm || this.keepTS || !wasmExports) return;
 		const w = new WasmSpark();
 		for (let i = 0; i < this.history.length; i++)
 			w.decode(this.history[i]);
@@ -207,7 +215,14 @@ export class SparkLazyDecoder implements IVideoDecoder {
 	public decode(data: Uint8Array): boolean {
 		if (!this.wasm && wasmExports) this.switchToWasm();
 		if (this.wasm) return this.wasm.decode(data);
-		if (!wasmFailed) this.history.push(data.slice());
+		if (!wasmFailed && !this.keepTS) {
+			this.history.push(data.slice());
+			this.historyBytes += data.length;
+			if (this.history.length > MAX_HISTORY_PACKETS || this.historyBytes > MAX_HISTORY_BYTES) {
+				this.history = [];
+				this.keepTS = true;
+			}
+		}
 		return this.ts.decode(data);
 	}
 

@@ -450,11 +450,12 @@ impl H263State {
                 mb_per_line,
                 &mut next_decoded_picture,
             )?;
+            let luma_samples_per_row = next_decoded_picture.luma_samples_per_row();
             idct_channel(
                 &luma_levels,
                 next_decoded_picture.as_luma_mut(),
                 mb_per_line * 2,
-                (output_dimensions.0).into(),
+                luma_samples_per_row,
             );
 
             let chroma_samples_per_row = next_decoded_picture.chroma_samples_per_row();
