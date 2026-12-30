@@ -4,213 +4,122 @@ use crate::error::{Error, Result};
 use crate::parser::vlc::{Entry, Table};
 use crate::traits::BitReadable;
 use crate::types::HalfPel;
-use std::cmp::min;
-use std::collections::VecDeque;
-use std::io::Read;
+use std::io::{Error as IoError, ErrorKind};
+
+fn from_u64<T: BitReadable>(v: u64, bits: u32) -> T {
+    let mut accum = T::zero();
+    let mut b = bits;
+    while b > 0 {
+        let take = if b > 8 { 8 } else { b };
+        b -= take;
+        accum = (accum.checked_shl(take).unwrap_or_else(T::zero)) | (((v >> b) & 0xff) as u8).into();
+    }
+    accum
+}
+
+fn eof() -> Error {
+    Error::UnhandledIoError(IoError::from(ErrorKind::UnexpectedEof))
+}
 
 /// A reader that allows decoding an H.263 compliant bitstream.
 ///
 /// This reader implements an internal buffer that can be read from as a series
 /// of bits into a number of possible types.
-pub struct H263Reader<R>
-where
-    R: Read,
-{
+pub struct H263Reader<'a> {
     /// The data source to read bits from.
-    source: R,
-
-    /// Internal buffer of already-read bitstream data.
-    buffer: VecDeque<u8>,
+    source: &'a [u8],
 
     /// How many bits of the buffer have already been read.
     ///
     /// If this value modulo eight is nonzero, then reads out of the internal
     /// buffer must read
     bits_read: usize,
+    // Next up to 56 bits, MSB first, valid bits in cache_len
+    cache: u64,
+    cache_len: u32,
+    // Byte index of the next byte not yet in the cache
+    next_byte: usize,
 }
 
-impl<R> H263Reader<R>
-where
-    R: Read,
-{
+impl<'a> H263Reader<'a> {
     /// Wrap a source file in a reader.
-    pub fn from_source(source: R) -> Self {
+    pub fn from_source(source: &'a [u8]) -> Self {
         Self {
             source,
-            buffer: VecDeque::new(),
             bits_read: 0,
+            cache: 0,
+            cache_len: 0,
+            next_byte: 0,
         }
     }
 
-    /// Fill the internal read buffer with a given number of bytes.
-    ///
-    /// This function will yield all I/O errors wrapped inside of the
-    /// `UnhandledIoError` variant type.
-    fn buffer_bytes(&mut self, bytes_needed: usize) -> Result<()> {
-        let mut byte = [0];
-        for _ in 0..bytes_needed {
-            //TODO: Get a byte, get a byte, get a byte, byte, byte!
-            self.source.read_exact(&mut byte[..])?;
-            self.buffer.push_back(byte[0]);
+    #[inline(always)]
+    fn refill(&mut self) {
+        let data = self.source;
+        while self.cache_len <= 56 && self.next_byte < data.len() {
+            self.cache |= (data[self.next_byte] as u64) << (56 - self.cache_len);
+            self.cache_len += 8;
+            self.next_byte += 1;
         }
-
-        Ok(())
     }
 
-    /// Given a certain number of needed bits, return how many bytes would need
-    /// to be buffered to read it.
-    fn needed_bytes_for_bits(&mut self, bits_needed: u32) -> usize {
-        let bits_available = (self.buffer.len() * 8).saturating_sub(self.bits_read);
-        let bits_short = (bits_needed as usize).saturating_sub(bits_available);
-
-        bits_short.div_ceil(8)
-    }
-
-    /// Ensure that at least a certain number of additional bits can be read
-    /// from the internal buffer.
-    fn ensure_bits(&mut self, bits_needed: u32) -> Result<()> {
-        let bytes = self.needed_bytes_for_bits(bits_needed);
-        self.buffer_bytes(bytes)
-    }
-
-    /// Copy an arbitrary number of bits from the stream out into a type.
-    ///
-    /// The bits will be returned such that the read-out bits start from the
-    /// least significant bit of the returned type. This means that, say,
-    /// reading two bits from the bitstream will result in a value that has
-    /// been zero-extended. This can be useful for populating structs with
-    /// bitstream data which matches the binary representation of the type the
-    /// struct uses.
-    ///
-    /// This always returns an unsigned result, even if you ultimately store it
-    /// in a signed type. You must use `peek_signed_bits` to get a signed
-    /// result.
-    ///
-    /// This function does not remove bits from the buffer. Repeated calls to
-    /// `peek_bits` return the same bits.
-    ///
-    /// The `bits_needed` must not exceed the maximum width of the type. Any
-    /// attempt to do so will result in an error.
-    pub fn peek_bits<T: BitReadable>(&mut self, mut bits_needed: u32) -> Result<T> {
+    pub fn peek_bits<T: BitReadable>(&mut self, bits_needed: u32) -> Result<T> {
         if (T::zero().checked_shl(bits_needed.saturating_sub(1))).is_none() {
             return Err(Error::InternalDecoderError);
         }
-
         if bits_needed == 0 {
             return Ok(T::zero());
         }
-
-        self.ensure_bits(bits_needed)?;
-
-        let mut accum = T::zero();
-        let bytes_read = self.bits_read / 8;
-        let mut bits_read = self.bits_read % 8;
-        for byte in self.buffer.iter().skip(bytes_read) {
-            if bits_needed == 0 {
-                break;
+        if self.cache_len < bits_needed {
+            self.refill();
+            if self.cache_len < bits_needed {
+                return Err(eof());
             }
-
-            let byte = byte << bits_read;
-            let bits_in_byte = (8_u32).saturating_sub(bits_read as u32);
-
-            let bits_to_shift_in = min(bits_in_byte, bits_needed);
-
-            if let Some(rem) = accum.checked_shl(bits_to_shift_in) {
-                accum = rem | byte.checked_shr(8 - bits_to_shift_in).unwrap_or(0).into();
-            } else {
-                accum = byte.checked_shr(8 - bits_to_shift_in).unwrap_or(0).into();
-            }
-
-            bits_read = 0;
-            bits_needed = bits_needed.saturating_sub(bits_to_shift_in);
         }
-
-        assert_eq!(
-            0, bits_needed,
-            "return type accumulator should have been filled"
-        );
-
-        Ok(accum)
+        let v = if bits_needed == 64 { self.cache } else { self.cache >> (64 - bits_needed) };
+        Ok(from_u64::<T>(v, bits_needed))
     }
 
-    /// Skip forward a certain number of bits in the stream buffer.
-    ///
-    /// If more bits are requested to be skipped than exist within the buffer,
-    /// then they will be read in. If this process generates an IO error of any
-    /// kind, it will be returned, and no skipping will take place.
     pub fn skip_bits(&mut self, bits_to_skip: u32) -> Result<()> {
-        self.ensure_bits(bits_to_skip)?;
-
+        if self.cache_len < bits_to_skip {
+            self.refill();
+            if self.cache_len < bits_to_skip {
+                return Err(eof());
+            }
+        }
+        self.cache <<= bits_to_skip;
+        self.cache_len -= bits_to_skip;
         self.bits_read += bits_to_skip as usize;
-
         Ok(())
     }
 
-    /// Move an arbitrary number of bits from the stream out into a type.
-    ///
-    /// This always returns an unsigned result, even if you ultimately store it
-    /// in a signed type. You must use `read_signed_bits` to get a signed
-    /// result.
-    ///
-    /// This function operates similar to `peek_bits`, but the internal buffer
-    /// of this reader will be advanced by the same number of bits that have
-    /// been returned.
     pub fn read_bits<T: BitReadable>(&mut self, bits_needed: u32) -> Result<T> {
         let r = self.peek_bits(bits_needed)?;
         self.skip_bits(bits_needed)?;
-
         Ok(r)
     }
 
-    /// Copy an arbitrary number of bits from the stream out into a type,
-    /// applying sign extension to the result.
-    ///
-    /// This may be used with signed types directly, or unsigned types that you
-    /// later coerce to the signed equivalent. This function will produce the
-    /// correct result in either case. The latter is necessary for reading an
-    /// `i8`, as Rust does not provide a trait bound that allows coercing a
-    /// `u8` into an `i8`.
-    ///
-    /// All other behaviors of `peek_bits` apply here, save for the additional
-    /// sign extension.
     pub fn peek_signed_bits<T: BitReadable>(&mut self, bits_needed: u32) -> Result<T> {
         let val = self.peek_bits(bits_needed)?;
         let sign_bit: T = val >> (bits_needed - 1);
-
         if !sign_bit.is_zero() {
             let sign_extension = (!T::zero()).checked_shl(bits_needed);
-
             Ok(val | sign_extension.unwrap_or_else(T::zero))
         } else {
             Ok(val)
         }
     }
 
-    /// Move an arbitrary number of bits from the stream out into a type,
-    /// applying sign extension to the result.
-    ///
-    /// This may be used with signed types directly, or unsigned types that you
-    /// later coerce to the signed equivalent. This function will produce the
-    /// correct result in either case. The latter is necessary for reading an
-    /// `i8`, as Rust does not provide a trait bound that allows coercing a
-    /// `u8` into an `i8`.
-    ///
-    /// All other behaviors of `read_bits` apply here, save for the additional
-    /// sign extension.
     pub fn read_signed_bits<T: BitReadable>(&mut self, bits_needed: u32) -> Result<T> {
         let r = self.peek_signed_bits(bits_needed)?;
         self.skip_bits(bits_needed)?;
-
         Ok(r)
     }
 
-    /// Read a `u8` from the bitstream.
     pub fn read_u8(&mut self) -> Result<u8> {
         self.read_bits(8)
     }
 
-    /// Determine how many bits we need to skip forward to realign the stream
-    /// pointer with the next byte boundary.
     fn realignment_bits(&self) -> u32 {
         (8 - (self.bits_read % 8) as u32) % 8
     }
@@ -336,6 +245,22 @@ where
         self.bits_read
     }
 
+    fn seek_bits(&mut self, pos: usize) {
+        self.bits_read = pos;
+        self.cache = 0;
+        self.cache_len = 0;
+        self.next_byte = pos >> 3;
+        let skip = (pos & 7) as u32;
+        if skip != 0 {
+            // drop the already consumed bits of the current byte
+            self.refill();
+            if self.cache_len >= skip {
+                self.cache <<= skip;
+                self.cache_len -= skip;
+            }
+        }
+    }
+
     /// Restore a previously-created checkpoint.
     ///
     /// Upon restoring a checkpoint, all bits read from this reader after the
@@ -345,11 +270,11 @@ where
     /// internal buffer must not have been cleared (e.g. via `commit`) between
     /// the creation and use of this checkpoint.
     fn rollback(&mut self, checkpoint: usize) -> Result<()> {
-        if checkpoint > (self.buffer.len() * 8) {
+        if checkpoint > (self.source.len() * 8) {
             return Err(Error::InternalDecoderError);
         }
 
-        self.bits_read = checkpoint;
+        self.seek_bits(checkpoint);
 
         Ok(())
     }
@@ -360,8 +285,7 @@ where
     /// a user-facing object has been read. All existing checkpoints will be
     /// invalidated.
     pub fn commit(&mut self) {
-        self.buffer.drain(0..self.bits_read / 8);
-        self.bits_read %= 8;
+        // nothing to discard
     }
 
     /// Run some struct-parsing code in such a way that it will not advance the

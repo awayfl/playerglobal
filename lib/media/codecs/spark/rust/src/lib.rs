@@ -1,6 +1,5 @@
 use h263_rs::parser::H263Reader;
 use h263_rs::{DecoderOption, H263State};
-use std::io::Cursor;
 
 pub struct Spark {
     state: H263State,
@@ -45,7 +44,7 @@ pub unsafe extern "C" fn spark_decode(s: *mut Spark, data: *const u8, len: usize
     let s = &mut *s;
     // Decode straight from the input buffer in WASM memory
     let input = std::slice::from_raw_parts(data, len);
-    let mut reader = H263Reader::from_source(Cursor::new(input));
+    let mut reader = H263Reader::from_source(input);
     if s.state.decode_next_picture(&mut reader).is_err() {
         return 0;
     }
@@ -79,8 +78,21 @@ fn convert(s: &mut Spark) {
     let (y, u, v) = pic.as_yuv();
     s.rgba.resize(w * h * 4, 0);
     let mut o = 0;
+    #[cfg(target_feature = "simd128")]
+    let simd_w = w & !3;
+    #[cfg(not(target_feature = "simd128"))]
+    let simd_w = 0;
     for j in 0..h {
-        for i in 0..w {
+        let mut i = 0;
+        #[cfg(target_feature = "simd128")]
+        {
+            while i < simd_w {
+                unsafe { convert4(y, u, v, j * ys + i, (j >> 1) * cs + (i >> 1), s.rgba.as_mut_ptr().add(o)) };
+                i += 4;
+                o += 16;
+            }
+        }
+        while i < w {
             let g = (y[j * ys + i] as i32 - 16) * 76309 + 32768;
             let cb = u[(j >> 1) * cs + (i >> 1)] as i32 - 128;
             let cr = v[(j >> 1) * cs + (i >> 1)] as i32 - 128;
@@ -89,8 +101,37 @@ fn convert(s: &mut Spark) {
             s.rgba[o + 2] = clamp((g + cb * 132201) >> 16);
             s.rgba[o + 3] = 255;
             o += 4;
+            i += 1;
         }
     }
+    let _ = simd_w;
+}
+
+// Four pixels (two chroma samples) at a time, same integer math as the scalar loop
+#[cfg(target_feature = "simd128")]
+#[target_feature(enable = "simd128")]
+unsafe fn convert4(y: &[u8], u: &[u8], v: &[u8], yi: usize, ci: usize, out: *mut u8) {
+    use core::arch::wasm32::*;
+    let yy = i32x4(y[yi] as i32, y[yi + 1] as i32, y[yi + 2] as i32, y[yi + 3] as i32);
+    let cb = i32x4(u[ci] as i32, u[ci] as i32, u[ci + 1] as i32, u[ci + 1] as i32);
+    let cr = i32x4(v[ci] as i32, v[ci] as i32, v[ci + 1] as i32, v[ci + 1] as i32);
+    let g = i32x4_add(i32x4_mul(i32x4_sub(yy, i32x4_splat(16)), i32x4_splat(76309)), i32x4_splat(32768));
+    let cb = i32x4_sub(cb, i32x4_splat(128));
+    let cr = i32x4_sub(cr, i32x4_splat(128));
+    let r = i32x4_shr(i32x4_add(g, i32x4_mul(cr, i32x4_splat(104597))), 16);
+    let gg = i32x4_shr(i32x4_sub(i32x4_sub(g, i32x4_mul(cr, i32x4_splat(53279))), i32x4_mul(cb, i32x4_splat(25675))), 16);
+    let b = i32x4_shr(i32x4_add(g, i32x4_mul(cb, i32x4_splat(132201))), 16);
+    // Clamp to 0..255 and narrow to bytes
+    let r16 = i16x8_narrow_i32x4(r, r);
+    let g16 = i16x8_narrow_i32x4(gg, gg);
+    let b16 = i16x8_narrow_i32x4(b, b);
+    let rb = u8x16_narrow_i16x8(r16, b16);
+    let gb = u8x16_narrow_i16x8(g16, g16);
+    // rb = r0 r1 r2 r3 b0 b1 b2 b3 ..., gb = g0 g1 g2 g3 ...
+    let rg = i8x16_shuffle::<0, 16, 1, 17, 2, 18, 3, 19, 0, 0, 0, 0, 0, 0, 0, 0>(rb, gb);
+    let ba = i8x16_shuffle::<8, 16, 9, 17, 10, 18, 11, 19, 0, 0, 0, 0, 0, 0, 0, 0>(rb, u8x16_splat(255));
+    let rgba = i8x16_shuffle::<0, 1, 16, 17, 2, 3, 18, 19, 4, 5, 20, 21, 6, 7, 22, 23>(rg, ba);
+    v128_store(out as *mut v128, rgba);
 }
 
 fn clamp(v: i32) -> u8 {

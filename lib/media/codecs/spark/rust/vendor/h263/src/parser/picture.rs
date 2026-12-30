@@ -9,7 +9,6 @@ use crate::types::{
     ReferencePictureResampling, ReferencePictureSelectionMode, ScalabilityLayer, SliceSubmode,
     SourceFormat, OPPTYPE_OPTIONS,
 };
-use std::io::Read;
 
 /// The information imparted by a `PTYPE` record.
 ///
@@ -18,9 +17,7 @@ use std::io::Read;
 pub type PType = (PictureOption, Option<(SourceFormat, PictureTypeCode)>);
 
 /// Decodes the first 8 bits of `PTYPE`.
-fn decode_ptype<R>(reader: &mut H263Reader<R>) -> Result<PType>
-where
-    R: Read,
+fn decode_ptype(reader: &mut H263Reader<'_>) -> Result<PType>
 {
     reader.with_transaction(|reader| {
         let mut options = PictureOption::empty();
@@ -118,13 +115,11 @@ pub type PlusPType = (
 ///
 /// The set of previous picture options are used to carry forward previously-
 /// enabled options in the case where the `PLUSPTYPE` does not change them.
-fn decode_plusptype<R>(
-    reader: &mut H263Reader<R>,
+fn decode_plusptype(
+    reader: &mut H263Reader<'_>,
     decoder_options: DecoderOption,
     previous_picture_options: PictureOption,
 ) -> Result<PlusPType>
-where
-    R: Read,
 {
     reader.with_transaction(|reader| {
         let ufep: u8 = reader.read_bits(3)?;
@@ -251,9 +246,7 @@ where
 type SorensonPType = (SourceFormat, PictureTypeCode, PictureOption);
 
 /// Attempts to read a Sorenson-equivalent PTYPE from the bitstream.
-fn decode_sorenson_ptype<R>(reader: &mut H263Reader<R>) -> Result<SorensonPType>
-where
-    R: Read,
+fn decode_sorenson_ptype(reader: &mut H263Reader<'_>) -> Result<SorensonPType>
 {
     reader.with_transaction(|reader| {
         let (mut source_format, bit_count) = match reader.read_bits(3)? {
@@ -315,9 +308,7 @@ where
 /// is present in the bitstream. If it is present, then this function should
 /// be called immediately after parsing it. Otherwise, this function should be
 /// called after parsing `PQUANT`.
-fn decode_cpm_and_psbi<R>(reader: &mut H263Reader<R>) -> Result<Option<u8>>
-where
-    R: Read,
+fn decode_cpm_and_psbi(reader: &mut H263Reader<'_>) -> Result<Option<u8>>
 {
     reader.with_transaction(|reader| {
         if reader.read_bits::<u8>(1)? != 0 {
@@ -329,9 +320,7 @@ where
 }
 
 /// Attempts to read `CPFMT` from the bitstream.
-fn decode_cpfmt<R>(reader: &mut H263Reader<R>) -> Result<CustomPictureFormat>
-where
-    R: Read,
+fn decode_cpfmt(reader: &mut H263Reader<'_>) -> Result<CustomPictureFormat>
 {
     reader.with_transaction(|reader| {
         let cpfmt: u32 = reader.read_bits(23)?;
@@ -375,9 +364,7 @@ where
 }
 
 /// Attempts to read `CPCFC` from the bitstream.
-fn decode_cpcfc<R>(reader: &mut H263Reader<R>) -> Result<CustomPictureClock>
-where
-    R: Read,
+fn decode_cpcfc(reader: &mut H263Reader<'_>) -> Result<CustomPictureClock>
 {
     reader.with_transaction(|reader| {
         let cpcfc = reader.read_u8()?;
@@ -390,9 +377,7 @@ where
 }
 
 /// Attempts to read `UUI` from the bitstream.
-fn decode_uui<R>(reader: &mut H263Reader<R>) -> Result<MotionVectorRange>
-where
-    R: Read,
+fn decode_uui(reader: &mut H263Reader<'_>) -> Result<MotionVectorRange>
 {
     reader.with_transaction(|reader| {
         let is_limited: u8 = reader.read_bits(1)?;
@@ -410,9 +395,7 @@ where
 }
 
 /// Attempts to read `SSS` from the bitstream.
-fn decode_sss<R>(reader: &mut H263Reader<R>) -> Result<SliceSubmode>
-where
-    R: Read,
+fn decode_sss(reader: &mut H263Reader<'_>) -> Result<SliceSubmode>
 {
     reader.with_transaction(|reader| {
         let mut sss = SliceSubmode::empty();
@@ -431,12 +414,10 @@ where
 }
 
 /// Attempts to read `ELNUM` and `RLNUM` from the bitstream.
-fn decode_elnum_rlnum<R>(
-    reader: &mut H263Reader<R>,
+fn decode_elnum_rlnum(
+    reader: &mut H263Reader<'_>,
     followers: PlusPTypeFollower,
 ) -> Result<ScalabilityLayer>
-where
-    R: Read,
 {
     reader.with_transaction(|reader| {
         let enhancement = reader.read_bits(4)?;
@@ -454,9 +435,7 @@ where
 }
 
 /// Attempts to read `RPSMF` from the bitstream.
-fn decode_rpsmf<R>(reader: &mut H263Reader<R>) -> Result<ReferencePictureSelectionMode>
-where
-    R: Read,
+fn decode_rpsmf(reader: &mut H263Reader<'_>) -> Result<ReferencePictureSelectionMode>
 {
     reader.with_transaction(|reader| {
         let mut rpsmf = ReferencePictureSelectionMode::empty();
@@ -479,9 +458,7 @@ where
 }
 
 /// Attempts to read `TRPI` and `TRP` from the bitstream.
-fn decode_trpi<R>(reader: &mut H263Reader<R>) -> Result<Option<u16>>
-where
-    R: Read,
+fn decode_trpi(reader: &mut H263Reader<'_>) -> Result<Option<u16>>
 {
     reader.with_transaction(|reader| {
         let trpi: u8 = reader.read_bits(1)?;
@@ -497,9 +474,7 @@ where
 }
 
 /// Attempts to read `BCI` and `BCM` from the bitstream.
-fn decode_bcm<R>(reader: &mut H263Reader<R>) -> Result<Option<BackchannelMessage>>
-where
-    R: Read,
+fn decode_bcm(reader: &mut H263Reader<'_>) -> Result<Option<BackchannelMessage>>
 {
     reader.with_transaction(|reader| {
         let bci: u8 = reader.read_bits(1)?;
@@ -520,17 +495,13 @@ where
 }
 
 /// Attempts to read `RPRP` from the bitstream.
-fn decode_rprp<R>(reader: &mut H263Reader<R>) -> Result<Option<ReferencePictureResampling>>
-where
-    R: Read,
+fn decode_rprp(reader: &mut H263Reader<'_>) -> Result<Option<ReferencePictureResampling>>
 {
     reader.with_transaction(|_reader| Err(Error::UnimplementedDecoding))
 }
 
 /// Attempts to read `TRB` from the bitstream.
-fn decode_trb<R>(reader: &mut H263Reader<R>, has_custom_pclk: bool) -> Result<u8>
-where
-    R: Read,
+fn decode_trb(reader: &mut H263Reader<'_>, has_custom_pclk: bool) -> Result<u8>
 {
     reader.with_transaction(|reader| {
         if has_custom_pclk {
@@ -542,9 +513,7 @@ where
 }
 
 /// Attempts to read `DBQUANT` from the bitstream.
-fn decode_dbquant<R>(reader: &mut H263Reader<R>) -> Result<BPictureQuantizer>
-where
-    R: Read,
+fn decode_dbquant(reader: &mut H263Reader<'_>) -> Result<BPictureQuantizer>
 {
     reader.with_transaction(|reader| match reader.read_bits::<u8>(2)? {
         0 => Ok(BPictureQuantizer::Five),
@@ -557,9 +526,7 @@ where
 
 /// Attempts to read the `PSUPP` block from the bitstream as another embedded
 /// bitstream.
-fn decode_pei<R>(reader: &mut H263Reader<R>) -> Result<Vec<u8>>
-where
-    R: Read,
+fn decode_pei(reader: &mut H263Reader<'_>) -> Result<Vec<u8>>
 {
     reader.with_transaction(|reader| {
         let mut data = Vec::new();
@@ -591,13 +558,11 @@ where
 /// `previous_picture_options` is the set of options that were enabled by the
 /// last decoded picture. If this is the first decoded picture in the
 /// bitstream, then this should be an empty set.
-pub fn decode_picture<R>(
-    reader: &mut H263Reader<R>,
+pub fn decode_picture(
+    reader: &mut H263Reader<'_>,
     decoder_options: DecoderOption,
     previous_picture: Option<&Picture>,
 ) -> Result<Option<Picture>>
-where
-    R: Read,
 {
     reader.with_transaction_union(|reader| {
         let skipped_bits = reader

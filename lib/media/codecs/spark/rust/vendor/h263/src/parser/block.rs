@@ -7,7 +7,6 @@ use crate::error::{Error, Result};
 use crate::parser::reader::H263Reader;
 use crate::parser::vlc::{Entry, Entry::*};
 use crate::types::{Block, IntraDc, MacroblockType, Picture, PictureOption, TCoefficient};
-use std::io::Read;
 
 /// Represents a partially decoded short `TCOEF` entry.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -667,16 +666,14 @@ const TCOEF_TABLE: [Entry<Option<ShortTCoefficient>>; 207] = [
 /// `tcoef_present` should be flagged if the particular block being decoded is
 /// flagged in the corresponding macroblock's `CodedBlockPattern` as having
 /// transform coefficients.
-pub fn decode_block<R>(
-    reader: &mut H263Reader<R>,
+pub fn decode_block(
+    reader: &mut H263Reader<'_>,
     decoder_options: DecoderOption,
     picture: &Picture,
     running_options: PictureOption,
     macroblock_type: MacroblockType,
     mut tcoef_present: bool,
 ) -> Result<Block>
-where
-    R: Read,
 {
     reader.with_transaction(|reader| {
         let intradc = if macroblock_type.is_intra() {
