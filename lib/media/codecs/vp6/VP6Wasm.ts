@@ -151,44 +151,41 @@ export class VP6LazyDecoder implements IVideoDecoder {
 	private disposed: boolean = false;
 	private width0: number;
 	private height0: number;
-	// Uncropped picture size, tracked from the TS decoder before any crop
-	private codedW: number;
-	private codedH: number;
 
 	constructor(alpha: boolean, width: number, height: number) {
 		this.hasAlpha = alpha;
-		this.width0 = this.codedW = width;
-		this.height0 = this.codedH = height;
+		this.width0 = width;
+		this.height0 = height;
 		this.ts = new VP6Decoder(alpha, width, height);
 		loadVP6Wasm();
 	}
 
 	public get width(): number {
-		return this.wasm ? this.wasm.width : (this.ts ? this.ts.width : 0);
+		const d: { width: number } = this.wasm || this.ts;
+		return d ? this.crop.getWidth(d) : 0;
 	}
 
 	public set width(v: number) {
-		const d = this.wasm || this.ts;
-		if (d) this.crop.setWidth(d, v);
+		if (this.wasm || this.ts) {
+			this.crop.setWidth(v);
+			if (this.wasm) this.wasm.width = v;
+		}
 	}
 
 	public get height(): number {
-		return this.wasm ? this.wasm.height : (this.ts ? this.ts.height : 0);
+		const d: { height: number } = this.wasm || this.ts;
+		return d ? this.crop.getHeight(d) : 0;
 	}
 
 	public set height(v: number) {
-		const d = this.wasm || this.ts;
-		if (d) this.crop.setHeight(d, v);
+		if (this.wasm || this.ts) {
+			this.crop.setHeight(v);
+			if (this.wasm) this.wasm.height = v;
+		}
 	}
 
 	public isKeyframe(data: Uint8Array): boolean {
 		return this.ts ? this.ts.isKeyframe(data) : vp6IsKeyframe(data, this.hasAlpha);
-	}
-
-	// The TS decoder keeps a crop, so only a larger size means a new picture size
-	private trackCoded(): void {
-		if (this.ts.width > this.codedW) this.codedW = this.ts.width;
-		if (this.ts.height > this.codedH) this.codedH = this.ts.height;
 	}
 
 	// Switch to WASM once loaded, replaying packets since the last keyframe
@@ -199,8 +196,8 @@ export class VP6LazyDecoder implements IVideoDecoder {
 		for (let i = 0; i < h.length; i++)
 			w.decode(h[i]);
 		// Keep crop applied by the player
-		if (this.ts.width > 0) w.width = this.ts.width;
-		if (this.ts.height > 0) w.height = this.ts.height;
+		if (this.ts.width > 0) w.width = this.crop.getWidth(this.ts);
+		if (this.ts.height > 0) w.height = this.crop.getHeight(this.ts);
 		this.wasm = w;
 		this.history.reset();
 		this.ts = null;
@@ -213,16 +210,16 @@ export class VP6LazyDecoder implements IVideoDecoder {
 		if (!this.wasm && wasm()) this.switchToWasm();
 		if (this.wasm) {
 			const ok = this.wasm.decode(data);
-			if (ok) this.crop.update(this.wasm, this.wasm.codedWidth, this.wasm.codedHeight);
+			if (ok) {
+				this.crop.update(this.wasm.codedWidth, this.wasm.codedHeight);
+				this.crop.apply(this.wasm);
+			}
 			return ok;
 		}
 		if (!codecWasmFailed(WASM_FILE))
 			this.history.push(data);
 		const ok = this.ts.decode(data);
-		if (ok) {
-			this.trackCoded();
-			this.crop.update(this.ts, this.codedW, this.codedH);
-		}
+		if (ok) this.crop.update(this.ts.width, this.ts.height);
 		return ok;
 	}
 
@@ -230,7 +227,7 @@ export class VP6LazyDecoder implements IVideoDecoder {
 		if (this.disposed) return;
 		if (!this.wasm && wasm()) this.switchToWasm();
 		if (this.wasm) this.wasm.toRGBA(out);
-		else if (this.ts) this.ts.toRGBA(out);
+		else if (this.ts) this.crop.toRGBA(this.ts, out);
 	}
 
 	public dispose(): void {
@@ -239,6 +236,7 @@ export class VP6LazyDecoder implements IVideoDecoder {
 		this.wasm = null;
 		this.ts = null;
 		this.history.reset();
+		this.crop.dispose();
 	}
 }
 
