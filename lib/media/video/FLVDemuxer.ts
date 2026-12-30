@@ -5,12 +5,20 @@ export interface IFLVTag {
 	key: boolean;
 	cts: number; // composition offset, ms
 	data: Uint8Array;
+	avcConfig?: Uint8Array;
 }
 
 export interface IFLVScript {
 	time: number;
 	name: string;
 	args: any[];
+}
+
+function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
+	if (!a || a.length !== b.length) return false;
+	for (let i = 0; i < a.length; i++)
+		if (a[i] !== b[i]) return false;
+	return true;
 }
 
 export function isFLV(d: Uint8Array): boolean {
@@ -35,13 +43,22 @@ export class FLVDemuxer {
 	public dataBytes: number = 0;
 	private pending: Uint8Array = null;
 	private header: boolean = false;
+	private skip: number = 0;
 
 	public reset(): void {
 		this.pending = null;
 		this.header = false;
+		this.skip = 0;
 	}
 
 	public push(chunk: Uint8Array): void {
+		// Skip the trailer of a tag whose body ended the previous chunk
+		if (this.skip > 0) {
+			const n = Math.min(this.skip, chunk.length);
+			this.skip -= n;
+			chunk = chunk.subarray(n);
+			if (this.skip > 0 || !chunk.length) return;
+		}
 		let d = chunk;
 		if (this.pending && this.pending.length) {
 			d = new Uint8Array(this.pending.length + chunk.length);
@@ -73,6 +90,7 @@ export class FLVDemuxer {
 				this.tag(d[p] & 0x1f, ms / 1000, body);
 			p += 15 + size;
 		}
+		if (p > d.length) this.skip = p - d.length;
 		this.pending = p < d.length ? d.slice(p) : null;
 	}
 
@@ -86,13 +104,16 @@ export class FLVDemuxer {
 			const tag: IFLVTag = { time: time, key: frame === 1, cts: 0, data: b.subarray(1) };
 			if (codec === 7) {
 				if (b[1] === 0) {
-					this.avcConfig = b.subarray(5);
+					const cfg = b.subarray(5);
+					if (!sameBytes(this.avcConfig, cfg))
+						this.avcConfig = cfg;
 					return;
 				}
 				if (b[1] !== 1)
 					return;
 				tag.cts = (((b[2] << 16) | (b[3] << 8) | b[4]) << 8) >> 8;
 				tag.data = b.subarray(5);
+				tag.avcConfig = this.avcConfig;
 			} else if (codec === 4 || codec === 5) {
 				this.cropW = b[1] >> 4;
 				this.cropH = b[1] & 15;

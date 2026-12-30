@@ -8,7 +8,8 @@ import { NetConnection, NOT_CONNECTED, dispatchNetStatus } from './NetConnection
 import { URLLoader } from './URLLoader';
 import { AMFDate } from '../media/video/AMF0Reader';
 import { FLVDemuxer, IFLVScript, isFLV } from '../media/video/FLVDemuxer';
-import { createFLVPlayer, HTMLMediaPlayer, IMediaHost, IMediaPlayer, SoftwareMediaPlayer } from '../media/video/MediaPlayer';
+import { createFLVPlayer, createMSEPlayer, HTMLMediaPlayer, IMediaHost, IMediaPlayer,
+	WebCodecsMediaPlayer } from '../media/video/MediaPlayer';
 
 const NATIVE_EXT = /\.(mp4|m4v|m4a|mov|f4v|f4a|3gp|3g2|webm|ogv|ogg|mp3|aac)$/i;
 
@@ -52,6 +53,8 @@ export class NetStream extends EventDispatcher {
 	private _views: { _updateFrame(image: BitmapImage2D): void }[];
 	private _append: FLVDemuxer;
 	private _appended: number;
+	private _appendPending: boolean;
+	private _appendEnded: boolean;
 
 	constructor(connection: NetConnection, _peerID: string = 'connectToFMS') {
 		super();
@@ -76,6 +79,8 @@ export class NetStream extends EventDispatcher {
 		this._views = [];
 		this._append = null;
 		this._appended = 0;
+		this._appendPending = false;
+		this._appendEnded = false;
 		connection._streams.push(this);
 	}
 
@@ -110,6 +115,8 @@ export class NetStream extends EventDispatcher {
 		this._player = null;
 		this._append = null;
 		this._appended = 0;
+		this._appendPending = false;
+		this._appendEnded = false;
 		this._meta = null;
 		this._stopped = false;
 	}
@@ -136,6 +143,41 @@ export class NetStream extends EventDispatcher {
 			},
 			onError: () => {
 				if (live()) this._fail();
+			},
+			onFallback: () => {
+				if (!live()) return false;
+				const old = this._player;
+				// MediaSource remuxing needs the complete stream
+				if (!(old instanceof WebCodecsMediaPlayer) || old.streaming) return false;
+				const next = this._host();
+				let p: IMediaPlayer = null;
+				const fallback: IMediaHost = {
+					onReady: () => {
+						if (this._player !== p) return;
+						if (!old.ready) next.onReady();
+					},
+					onError: () => {
+						if (this._player === p) next.onError();
+					},
+					onEnded: next.onEnded,
+					onFrame: next.onFrame,
+					onScript: next.onScript
+				};
+				try {
+					p = createMSEPlayer(fallback, old.flv, old.bytesTotal);
+				} catch (e) {
+					console.warn('[NetStream]', e);
+				}
+				if (!p) return false;
+				(<HTMLMediaPlayer> p).continueFrom(old);
+				old.close();
+				this._use(p);
+				return true;
+			},
+			onCodecError: () => {
+				if (!live()) return;
+				this._release();
+				this._status('Play.Failed', 'error', 'H.264 video cannot be decoded for this stream');
 			},
 			onEnded: () => {
 				if (!live()) return;
@@ -248,14 +290,19 @@ export class NetStream extends EventDispatcher {
 			}
 			const flv = new FLVDemuxer();
 			flv.push(data);
-			let p: IMediaPlayer = null;
 			try {
-				p = createFLVPlayer(host, flv, data.length);
+				createFLVPlayer(host, flv, data.length, (p: IMediaPlayer) => {
+					if (gen !== this._gen) {
+						if (p) p.close();
+						return;
+					}
+					if (p) this._use(p);
+					else this._fail();
+				});
 			} catch (e) {
 				console.warn('[NetStream]', e);
+				this._fail();
 			}
-			if (p) this._use(p);
-			else this._fail();
 		};
 		xhr.send();
 	}
@@ -300,7 +347,8 @@ export class NetStream extends EventDispatcher {
 
 	seek(offset: number): void {
 		offset = Math.max(0, +offset || 0);
-		if (!this._player || !this._player.ready) return;
+		const pending = this._player instanceof HTMLMediaPlayer && this._player.pendingFallback;
+		if (!this._player || (!this._player.ready && !pending)) return;
 		const gen = this._gen;
 		this._status('SeekStart.Notify', 'status', 'Start Seeking ' + Math.round(offset * 1000));
 		if (gen !== this._gen) return;
@@ -327,13 +375,33 @@ export class NetStream extends EventDispatcher {
 		const data = raw instanceof Uint8Array ? raw.slice(0, bytes.length) : new Uint8Array(raw, 0, bytes.length).slice();
 		this._append.push(data);
 		this._appended += data.length;
-		if (!this._player && (this._append.video.length || this._append.audio.length)) {
-			const p = new SoftwareMediaPlayer(this._host());
-			this._use(p);
-			p.load(this._append, this._appended, true);
-		}
+		this._startAppend();
 		if (this._player)
 			this._player.bytesLoaded = this._player.bytesTotal = this._appended;
+	}
+
+	private _startAppend(): void {
+		const flv = this._append;
+		if (!flv || this._player || this._appendPending)
+			return;
+		if (!flv.video.length && !flv.audio.length)
+			return;
+		// Wait for the H.264 configuration before choosing a player
+		if (flv.videoCodec === 7 && !flv.avcConfig && !this._appendEnded)
+			return;
+		const gen = this._gen;
+		this._appendPending = true;
+		createFLVPlayer(this._host(), flv, this._appended, (p: IMediaPlayer) => {
+			if (gen !== this._gen) {
+				if (p) p.close();
+				return;
+			}
+			this._appendPending = false;
+			if (!p) return;
+			this._use(p);
+			if (this._appendEnded) (<any> p).streaming = false;
+			p.bytesLoaded = p.bytesTotal = this._appended;
+		}, true);
 	}
 
 	appendBytesAction(action: string): void {
@@ -342,7 +410,9 @@ export class NetStream extends EventDispatcher {
 			this.sec.throwError('ArgumentError', Errors.InvalidEnumError, 'netStreamAppendBytesAction');
 		if (!this._append) return;
 		if (action === 'endSequence') {
-			if (this._player) (<SoftwareMediaPlayer> this._player).streaming = false;
+			this._appendEnded = true;
+			if (this._player) (<any> this._player).streaming = false;
+			else this._startAppend();
 			return;
 		}
 		const paused = this._paused;

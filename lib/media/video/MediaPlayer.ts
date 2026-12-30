@@ -10,10 +10,12 @@ export interface IMediaHost {
 	onEnded(): void;
 	onFrame(): void;
 	onScript(s: IFLVScript): void;
+	onFallback?(): boolean;
+	onCodecError?(): void;
 }
 
 // Shared media element handling
-abstract class MediaBase {
+export abstract class MediaBase {
 	public image: BitmapImage2D = null;
 	public width: number = 0;
 	public height: number = 0;
@@ -115,6 +117,14 @@ abstract class MediaBase {
 			this.host.onScript(s[this.scriptIdx++]);
 	}
 
+	protected transferState(from: MediaBase): void {
+		this.scriptIdx = from.scriptIdx;
+		this.decodedFrames = from.decodedFrames;
+		this.image = from.image;
+		this.width = from.width;
+		this.height = from.height;
+	}
+
 	protected skipScripts(t: number): void {
 		if (!this.flv) return;
 		const s = this.flv.scripts;
@@ -180,8 +190,27 @@ export class HTMLMediaPlayer extends MediaBase {
 	private cors: boolean = true;
 	private src: string;
 
+	private continueAt: number = -1;
+
 	public get time(): number {
+		if (this.continueAt >= 0) return this.continueAt;
 		return this.el && this.ready ? this.el.currentTime : 0;
+	}
+
+	public get pendingFallback(): boolean {
+		return this.continueAt >= 0;
+	}
+
+	// Continue from a player that failed during playback
+	public continueFrom(from: MediaBase): void {
+		this.transferState(from);
+		this.continueAt = from.time;
+		const el = this.el;
+		el.addEventListener('loadedmetadata', () => {
+			if (this.closed || this.continueAt < 0) return;
+			const t = Math.max(0, this.duration ? Math.min(this.continueAt, this.duration) : this.continueAt);
+			if (t > 0) el.currentTime = t;
+		}, { once: true });
 	}
 
 	public get duration(): number {
@@ -294,6 +323,7 @@ export class HTMLMediaPlayer extends MediaBase {
 				this.image = createVideoImage(this.width, this.height, false);
 			}
 			this.progress();
+			this.continueAt = -1;
 			this.host.onReady();
 			if (this.closed) return;
 			this.capture(true);
@@ -360,6 +390,13 @@ export class HTMLMediaPlayer extends MediaBase {
 	}
 
 	public seek(t: number): number {
+		if (this.continueAt >= 0 && !this.ready) {
+			t = Math.max(0, this.duration ? Math.min(t, this.duration) : t);
+			this.continueAt = t;
+			this.skipScripts(t);
+			if (this.el && this.el.readyState >= 1) this.el.currentTime = t;
+			return t;
+		}
 		t = Math.max(0, this.duration ? Math.min(t, this.duration) : t);
 		this.skipScripts(t);
 		if (this.el) this.el.currentTime = t;
@@ -527,25 +564,438 @@ export class SoftwareMediaPlayer extends MediaBase {
 	}
 }
 
-export function createFLVPlayer(host: IMediaHost, flv: FLVDemuxer, size: number): IMediaPlayer {
-	if (flv.videoCodec === 7) {
-		if (!flv.avcConfig || !flv.video.length) return null;
-		let r = flv.audioCodec === 10 || !flv.audio.length ? remuxFLV(flv) : null;
-		let side: Blob = null;
-		if (!r || (!HTMLMediaPlayer.supports(r) && flv.audio.length)) {
-			// Play audio outside MediaSource when it cannot be muxed
-			side = extractAudio(flv);
-			const audio = flv.audio;
-			flv.audio = [];
-			r = remuxFLV(flv);
-			flv.audio = audio;
+const MAX_QUEUE = 8;
+
+function hex(v: number): string {
+	return (v < 16 ? '0' : '') + v.toString(16);
+}
+
+// WebCodecs config from the AVCDecoderConfigurationRecord
+export function avcConfig(flv: FLVDemuxer, c: Uint8Array = null): any {
+	if (!c) c = flv.video.length && flv.video[0].avcConfig ? flv.video[0].avcConfig : flv.avcConfig;
+	return {
+		codec: 'avc1.' + hex(c[1]) + hex(c[2]) + hex(c[3]),
+		description: c,
+		optimizeForLatency: true
+	};
+}
+
+export function webCodecsAvailable(): boolean {
+	const w: any = window;
+	return typeof w.VideoDecoder === 'function' && typeof w.EncodedVideoChunk === 'function' &&
+		typeof w.VideoDecoder.isConfigSupported === 'function';
+}
+
+// Resolves true when the browser can decode this FLV's H.264 with WebCodecs
+export function webCodecsSupports(flv: FLVDemuxer): Promise<boolean> {
+	if (!webCodecsAvailable() || !flv.avcConfig || flv.avcConfig.length < 4)
+		return Promise.resolve(false);
+	try {
+		return (<any> window).VideoDecoder.isConfigSupported(avcConfig(flv)).then(
+			(r: any) => !!(r && r.supported), () => false);
+	} catch (e) {
+		return Promise.resolve(false);
+	}
+}
+
+interface IQueuedFrame {
+	frame: any;
+	pts: number; // seconds
+}
+
+// H.264 FLV playback through the browser's WebCodecs VideoDecoder
+export class WebCodecsMediaPlayer extends MediaBase implements IMediaPlayer {
+	public streaming: boolean = false;
+	private dec: any;
+	private cfg: any;
+	private queue: IQueuedFrame[] = [];
+	private fed: number = 0;
+	private serial: number = 0;
+	private clock: number = 0;
+	private stamp: number = 0;
+	private ended: boolean = false;
+	private flushed: boolean = false;
+	private flushing: boolean = false;
+	private end: number = 0;
+	private showFirst: boolean = false;
+	private ctx: CanvasRenderingContext2D = null;
+	private failed: boolean = false;
+	private reconfiguring: boolean = false;
+
+	constructor(host: IMediaHost) {
+		super(host);
+	}
+
+	public load(flv: FLVDemuxer, size: number, streaming: boolean = false): void {
+		this.flv = flv;
+		this.streaming = streaming;
+		this.bytesLoaded = this.bytesTotal = size;
+		this.videoCodec = 7;
+		if (flv.audioCodec >= 0) this.audioCodec = flv.audioCodec;
+		this.fps = flv.duration > 0 ? flv.video.length / flv.duration : 0;
+		this.cfg = avcConfig(flv);
+		if (!streaming) {
+			const blob = extractAudio(flv);
+			if (blob) {
+				this.setup(new Audio());
+				this.url = URL.createObjectURL(blob);
+				this.el.src = this.url;
+			}
 		}
-		if (!HTMLMediaPlayer.supports(r)) return null;
-		const p = new HTMLMediaPlayer(host);
-		p.loadFLV(flv, r, size, side);
-		return p;
+		try {
+			this.openDecoder();
+		} catch (e) {
+			console.warn('[NetStream] WebCodecs', e);
+			setTimeout(() => this.onDecoderError(e, this.serial), 0);
+			return;
+		}
+		setTimeout(() => {
+			if (this.closed) return;
+			this.ready = true;
+			this.stamp = performance.now();
+			this.host.onReady();
+			if (this.closed) return;
+			this.startElement();
+			this.startTimer();
+			this.tick();
+		}, 0);
+	}
+
+	private openDecoder(): void {
+		// Callbacks read the current serial so frames decoded after a seek are kept
+		this.dec = new (<any> window).VideoDecoder({
+			output: (frame: any) => this.onOutput(frame, this.serial),
+			error: (e: any) => this.onDecoderError(e, this.serial)
+		});
+		this.dec.configure(this.cfg);
+	}
+
+	private onDecoderError(e: any, serial: number): void {
+		if (this.closed || serial !== this.serial || this.failed) return;
+		this.failed = true;
+		console.warn('[NetStream] H.264 decode error', e);
+		clearInterval(this.timer);
+		this.timer = 0;
+		if (this.el) this.el.pause();
+		if (this.host.onFallback && this.host.onFallback()) return;
+		if (this.closed) return;
+		if (this.streaming && this.host.onCodecError) this.host.onCodecError();
+		else this.host.onError();
+	}
+
+	private onOutput(frame: any, serial: number): void {
+		if (this.closed || serial !== this.serial) {
+			frame.close();
+			return;
+		}
+		const pts = frame.timestamp / 1e6;
+		// Keep the queue ordered by presentation time
+		let i = this.queue.length;
+		while (i > 0 && this.queue[i - 1].pts > pts + 1e-6) i--;
+		this.queue.splice(i, 0, { frame: frame, pts: pts });
+		const dur = frame.duration ? frame.duration / 1e6 : 0;
+		if (pts + dur > this.end) this.end = pts + dur;
+		this.present();
+	}
+
+	public get time(): number {
+		return Math.round(this.clock * 1000) / 1000;
+	}
+
+	public get duration(): number {
+		return Math.max(this.flv.duration, this.end);
+	}
+
+	public get buffered(): number {
+		if (this.streaming) {
+			const v = this.flv.video;
+			const last = v.length ? v[v.length - 1].time : 0;
+			return Math.max(0, last - this.clock);
+		}
+		return Math.max(0, this.duration - this.clock);
+	}
+
+	private advance(): void {
+		const now = performance.now();
+		if (!this.paused && this.ready && !this.ended) {
+			this.clock += (now - this.stamp) / 1000;
+			// Follow the audio clock when it drifts, but never run time backwards
+			if (this.el && !this.el.paused && !this.el.ended && this.el.currentTime > 0) {
+				const a = this.el.currentTime;
+				if (a > this.clock + 0.25) this.clock = a;
+				else if (a < this.clock - 0.25) this.clock = Math.max(a, this.clock - (now - this.stamp) / 1000);
+			}
+			const d = this.duration;
+			if (!this.streaming && this.allFed() && this.clock > d) this.clock = d;
+			if (this.streaming && !this.allFed() && this.clock > this.fedTime()) this.clock = this.fedTime();
+		}
+		this.stamp = now;
+	}
+
+	private fedTime(): number {
+		const v = this.flv.video;
+		return v.length ? v[v.length - 1].time + 0.1 : 0;
+	}
+
+	private allFed(): boolean {
+		return this.fed >= this.flv.video.length;
+	}
+
+	protected tick(): void {
+		if (this.closed || this.ended || this.failed) return;
+		this.applyVolume();
+		this.advance();
+		this.runScripts(this.clock);
+		if (this.closed || this.failed) return;
+		this.feed();
+		this.present();
+		if (this.closed || this.streaming || this.paused || this.ended) return;
+		if (this.clock >= this.duration && this.allFed() && this.flushed && !this.queue.length) {
+			this.ended = true;
+			this.runScripts(Infinity);
+			if (!this.closed) this.host.onEnded();
+		}
+	}
+
+	// Drain the previous segment before applying a new AVC sequence header
+	private reconfigure(c: Uint8Array): void {
+		const serial = this.serial;
+		const dec = this.dec;
+		this.reconfiguring = true;
+		const fail = (e: any) => {
+			if (this.closed || serial !== this.serial) return;
+			this.reconfiguring = false;
+			this.onDecoderError(e, serial);
+		};
+		try {
+			dec.flush().then(() => {
+				if (this.closed || this.failed || serial !== this.serial) return;
+				this.reconfiguring = false;
+				try {
+					this.cfg = avcConfig(this.flv, c);
+					dec.configure(this.cfg);
+				} catch (e) {
+					fail(e);
+					return;
+				}
+				if (this.ready) this.feed();
+			}, fail);
+		} catch (e) {
+			fail(e);
+		}
+	}
+
+	// Feed packets in decode order, keeping a small output queue
+	private feed(): void {
+		if (!this.dec || this.failed || this.reconfiguring) return;
+		const v = this.flv.video;
+		const Chunk = (<any> window).EncodedVideoChunk;
+		while (this.fed < v.length && this.queue.length < MAX_QUEUE && this.dec.decodeQueueSize < MAX_QUEUE) {
+			const tag = v[this.fed];
+			if (tag.time > this.clock + 1 && this.queue.length > 1) break;
+			if (tag.key && tag.data.length && tag.avcConfig && tag.avcConfig !== this.cfg.description) {
+				this.reconfigure(tag.avcConfig);
+				return;
+			}
+			this.fed++;
+			if (!tag.data.length) continue;
+			try {
+				this.dec.decode(new Chunk({
+					type: tag.key ? 'key' : 'delta',
+					timestamp: Math.round((tag.time + tag.cts / 1000) * 1e6),
+					data: tag.data
+				}));
+			} catch (e) {
+				this.onDecoderError(e, this.serial);
+				return;
+			}
+		}
+		if (!this.streaming && this.allFed() && !this.flushed && !this.flushing && v.length) {
+			this.flushing = true;
+			const serial = this.serial;
+			this.dec.flush().then(() => {
+				if (serial !== this.serial) return;
+				this.flushing = false;
+				this.flushed = true;
+				this.present();
+			}, (e: any) => {
+				if (serial === this.serial) this.flushing = false;
+			});
+		}
+	}
+
+	// Show the latest frame whose presentation time has been reached
+	private present(): void {
+		let pick = -1;
+		for (let i = 0; i < this.queue.length; i++) {
+			if (this.queue[i].pts <= this.clock + 1e-4) pick = i;
+			else break;
+		}
+		if (pick < 0 && this.showFirst && this.queue.length) pick = 0;
+		if (pick < 0) {
+			// At the end, show whatever is left
+			if (!this.streaming && this.flushed && this.clock >= this.flv.duration && this.queue.length)
+				pick = this.queue.length - 1;
+			else return;
+		}
+		this.showFirst = false;
+		const item = this.queue[pick];
+		for (let i = 0; i <= pick; i++)
+			if (i !== pick) this.queue[i].frame.close();
+		this.queue.splice(0, pick + 1);
+		this.draw(item.frame);
+		item.frame.close();
+	}
+
+	private draw(frame: any): void {
+		const w = frame.displayWidth || frame.codedWidth;
+		const h = frame.displayHeight || frame.codedHeight;
+		if (!w || !h) return;
+		if (!this.image || w !== this.width || h !== this.height || !this.ctx) {
+			this.width = w;
+			this.height = h;
+			this.image = createVideoImage(w, h, false);
+			const c = document.createElement('canvas');
+			c.width = w;
+			c.height = h;
+			this.ctx = <any> c.getContext('2d', <any> { willReadFrequently: true });
+		}
+		try {
+			this.ctx.drawImage(frame, 0, 0, w, h);
+			this.image.getDataInternal(true).set(this.ctx.getImageData(0, 0, w, h).data);
+		} catch (e) {
+			console.warn('[NetStream] cannot read video frame', e);
+			return;
+		}
+		this.image.invalidateGPU();
+		this.decodedFrames++;
+		this.host.onFrame();
+	}
+
+	private dropQueue(): void {
+		for (let i = 0; i < this.queue.length; i++)
+			this.queue[i].frame.close();
+		this.queue = [];
+	}
+
+	public pause(): void {
+		this.advance();
+		super.pause();
+	}
+
+	public resume(): void {
+		this.stamp = performance.now();
+		super.resume();
+	}
+
+	// Seeks to the nearest keyframe
+	public seek(t: number): number {
+		const v = this.flv.video;
+		let k = -1;
+		for (let i = 0; i < v.length; i++) {
+			if (!v[i].key) continue;
+			if (k < 0 || Math.abs(v[i].time - t) < Math.abs(v[k].time - t)) k = i;
+			if (v[i].time >= t) break;
+		}
+		if (k < 0 && v.length) k = 0;
+		this.clock = k >= 0 ? v[k].time : Math.max(0, Math.min(t, this.flv.duration));
+		this.stamp = performance.now();
+		this.ended = false;
+		this.skipScripts(this.clock);
+		if (this.el) {
+			this.el.currentTime = this.clock;
+			this.startElement();
+		}
+		this.dropQueue();
+		this.flushed = false;
+		this.flushing = false;
+		this.failed = false;
+		this.reconfiguring = false;
+		this.fed = k >= 0 ? k : v.length;
+		if (k >= 0 && v[k].avcConfig)
+			this.cfg = avcConfig(this.flv, v[k].avcConfig);
+		// Drop pending output and start again from the keyframe
+		this.serial++;
+		try {
+			if (this.dec && this.dec.state !== 'closed') {
+				this.dec.reset();
+				this.dec.configure(this.cfg);
+			} else {
+				this.openDecoder();
+			}
+		} catch (e) {
+			this.onDecoderError(e, this.serial);
+		}
+		this.showFirst = true;
+		this.feed();
+		return this.clock;
+	}
+
+	public close(): void {
+		this.dropQueue();
+		if (this.dec) {
+			try {
+				if (this.dec.state !== 'closed') this.dec.close();
+			} catch (e) { /* already closed */ }
+			this.dec = null;
+		}
+		this.ctx = null;
+		super.close();
+	}
+}
+
+export function createMSEPlayer(host: IMediaHost, flv: FLVDemuxer, size: number): IMediaPlayer {
+	let r = flv.audioCodec === 10 || !flv.audio.length ? remuxFLV(flv) : null;
+	let side: Blob = null;
+	if (!r || (!HTMLMediaPlayer.supports(r) && flv.audio.length)) {
+		// Play audio outside MediaSource when it cannot be muxed
+		side = extractAudio(flv);
+		const audio = flv.audio;
+		flv.audio = [];
+		r = remuxFLV(flv);
+		flv.audio = audio;
+	}
+	if (!HTMLMediaPlayer.supports(r)) return null;
+	const p = new HTMLMediaPlayer(host);
+	p.loadFLV(flv, r, size, side);
+	return p;
+}
+
+// Picks a player for an FLV; H.264 prefers WebCodecs and falls back to MediaSource
+export function createFLVPlayer(
+	host: IMediaHost, flv: FLVDemuxer, size: number, done: (p: IMediaPlayer) => void, streaming: boolean = false
+): void {
+	if (flv.videoCodec === 7) {
+		if (!flv.avcConfig || (!flv.video.length && !streaming)) {
+			done(null);
+			return;
+		}
+		webCodecsSupports(flv).then((ok: boolean) => {
+			if (ok) {
+				const p = new WebCodecsMediaPlayer(host);
+				p.load(flv, size, streaming);
+				done(p);
+				return;
+			}
+			// appendBytes cannot use the MediaSource remux path
+			if (streaming) {
+				console.warn('[NetStream] H.264 appendBytes requires WebCodecs VideoDecoder support');
+				done(null);
+				if (host.onCodecError) host.onCodecError();
+				else host.onError();
+				return;
+			}
+			let p: IMediaPlayer = null;
+			try {
+				p = createMSEPlayer(host, flv, size);
+			} catch (e) {
+				console.warn('[NetStream]', e);
+			}
+			done(p);
+		});
+		return;
 	}
 	const p = new SoftwareMediaPlayer(host);
-	p.load(flv, size);
-	return p;
+	p.load(flv, size, streaming);
+	done(p);
 }
