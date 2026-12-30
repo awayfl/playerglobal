@@ -132,38 +132,78 @@ export class ReplayHistory {
 	}
 }
 
-// Keeps a crop applied by the player (width/height reduced after decode) across decodes
+// Keeps the cropped output size of a lazy decoder without changing the TS decoder's dimensions
 export class CropState {
 	private codedW: number = 0;
 	private codedH: number = 0;
 	private cropW: number = 0;
 	private cropH: number = 0;
+	private outW: number = 0;
+	private outH: number = 0;
+	private hasW: boolean = false;
+	private hasH: boolean = false;
+	private buffer: Uint8ClampedArray = null;
 
 	// Call after a successful decode with the coded picture size
-	public update(dec: { width: number; height: number }, codedW: number, codedH: number): void {
+	public update(codedW: number, codedH: number): void {
 		if (codedW !== this.codedW || codedH !== this.codedH) {
 			this.codedW = codedW;
 			this.codedH = codedH;
 			this.cropW = this.cropH = 0;
-			dec.width = codedW;
-			dec.height = codedH;
-		} else {
-			dec.width = codedW - this.cropW;
-			dec.height = codedH - this.cropH;
 		}
+		this.outW = codedW - this.cropW;
+		this.outH = codedH - this.cropH;
+		this.hasW = this.hasH = true;
 	}
 
-	public setWidth(dec: { width: number }, v: number): void {
-		dec.width = v;
+	// Apply the output size to the WASM decoder, whose converter uses it
+	public apply(dec: { width: number; height: number }): void {
+		dec.width = this.outW;
+		dec.height = this.outH;
+	}
+
+	public getWidth(dec: { width: number }): number {
+		return this.hasW ? this.outW : dec.width;
+	}
+
+	public getHeight(dec: { height: number }): number {
+		return this.hasH ? this.outH : dec.height;
+	}
+
+	public setWidth(v: number): void {
+		this.outW = v;
+		this.hasW = true;
 		this.cropW = this.codedW > v ? this.codedW - v : 0;
 	}
 
-	public setHeight(dec: { height: number }, v: number): void {
-		dec.height = v;
+	public setHeight(v: number): void {
+		this.outH = v;
+		this.hasH = true;
 		this.cropH = this.codedH > v ? this.codedH - v : 0;
 	}
 
-	public get stride(): number {
-		return this.codedW;
+	// Convert the full TS picture, then copy the cropped area
+	public toRGBA(ts: { width: number; height: number; toRGBA(out: Uint8ClampedArray): void },
+		out: Uint8ClampedArray): void {
+		const srcW = ts.width, srcH = ts.height;
+		const w = this.getWidth(ts), h = this.getHeight(ts);
+		if (w === srcW && h === srcH) {
+			ts.toRGBA(out);
+			return;
+		}
+		const size = srcW * srcH * 4;
+		if (!this.buffer || this.buffer.length !== size)
+			this.buffer = new Uint8ClampedArray(size);
+		ts.toRGBA(this.buffer);
+		const cw = Math.max(0, Math.min(w, srcW));
+		const ch = Math.max(0, Math.min(h, srcH));
+		for (let y = 0; y < ch && (y + 1) * cw * 4 <= out.length; y++) {
+			const s = y * srcW * 4;
+			out.set(this.buffer.subarray(s, s + cw * 4), y * cw * 4);
+		}
+	}
+
+	public dispose(): void {
+		this.buffer = null;
 	}
 }
