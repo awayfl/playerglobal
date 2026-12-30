@@ -111,7 +111,8 @@ function environment(unavailable) {
 	});
 
 	function load(file) {
-		if (!file.endsWith('.ts')) file += '.ts';
+		if (!file.endsWith('.ts') && !file.endsWith('.js'))
+			file += fs.existsSync(file + '.ts') ? '.ts' : '.js';
 		file = path.resolve(file);
 		if (cache[file]) return cache[file].exports;
 		const mod = { exports: {} };
@@ -131,7 +132,10 @@ function environment(unavailable) {
 		return mod.exports;
 	}
 
-	const video = path.join(swfRoot, 'lib', 'factories', 'video');
+	// Source checkout or published swf-loader package
+	let video = path.join(swfRoot, 'lib', 'factories', 'video');
+	if (!fs.existsSync(path.join(video, 'H263Decoder.ts')) && !fs.existsSync(path.join(video, 'H263Decoder.js')))
+		video = path.join(swfRoot, 'dist', 'lib', 'factories', 'video');
 	swf.H263Decoder = load(path.join(video, 'H263Decoder')).H263Decoder;
 	if (hasVP6) swf.VP6Decoder = load(path.join(video, 'VP6Decoder')).VP6Decoder;
 	const spark = load(path.join(codecs, 'spark', 'SparkWasm'));
