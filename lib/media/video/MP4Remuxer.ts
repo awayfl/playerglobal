@@ -191,7 +191,7 @@ export interface IRemuxed {
 
 // Remux FLV H.264 (+ AAC) into fragmented MP4 for MediaSource
 export function remuxFLV(flv: FLVDemuxer): IRemuxed {
-	const cfg = flv.avcConfig;
+	const cfg = flv.video.length && flv.video[0].avcConfig ? flv.video[0].avcConfig : flv.avcConfig;
 	const size = avcSize(cfg), w = size[0], h = size[1];
 	let codecs = 'avc1.' + hex(cfg[1]) + hex(cfg[2]) + hex(cfg[3]);
 
@@ -248,9 +248,23 @@ export function remuxFLV(flv: FLVDemuxer): IRemuxed {
 	// Interleave fragments per GOP
 	const media: Uint8Array[] = [];
 	let seq = 1, t = vstart, ai = 0, at = astart;
+	let current = cfg;
 	for (let i = 0; i < v.length;) {
 		let j = i + 1;
 		while (j < v.length && !(v[j].key && j - i >= 1)) j++;
+		const next = v[i].avcConfig;
+		if (v[i].key && next && next !== current) {
+			// New initialization segment for a changed AVC sequence header
+			const n = avcSize(next);
+			const entry = box('avc1', bytes([0, 0, 0, 0, 0, 0, 0, 1]), new Uint8Array(16),
+				u32([(n[0] << 16) | n[1], 0x480000, 0x480000, 0]), bytes([0, 1]), new Uint8Array(32),
+				bytes([0, 0x18, 0xff, 0xff]), box('avcC', next));
+			const changed = moov.slice();
+			changed[1] = trak(1, 1000, end, n[0], n[1], entry);
+			media.push(box('ftyp', str('isom'), u32([0x200]), str('isomiso6avc1mp41')));
+			media.push(boxAll('moov', changed));
+			current = next;
+		}
 		media.push(fragment(seq++, 1, t, v.slice(i, j), vdur.slice(i, j)));
 		for (let k = i; k < j; k++) t += vdur[k];
 		if (aentry) {
