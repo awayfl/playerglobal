@@ -177,7 +177,7 @@ export class NetStream extends EventDispatcher {
 			onCodecError: () => {
 				if (!live()) return;
 				this._release();
-				this._status('Codec.Error', 'error', 'H.264 video cannot be decoded for this stream');
+				this._status('Play.Failed', 'error', 'H.264 video cannot be decoded for this stream');
 			},
 			onEnded: () => {
 				if (!live()) return;
