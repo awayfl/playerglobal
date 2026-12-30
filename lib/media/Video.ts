@@ -84,6 +84,10 @@ export class Video extends DisplayObject {
 	}
 
 	public dispose(): void {
+		if (this._embedded) {
+			this._embedded.close();
+			this._embedded = null;
+		}
 		this.attachNetStream(null);
 	}
 

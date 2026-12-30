@@ -1,3 +1,4 @@
+import './lib/media/codecs/spark/SparkWasm';
 
 
 import './lib/media/codecs/vp6/VP6Wasm';

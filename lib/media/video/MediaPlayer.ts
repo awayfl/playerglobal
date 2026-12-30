@@ -562,6 +562,12 @@ export class SoftwareMediaPlayer extends MediaBase {
 		}
 		return this.clock;
 	}
+
+	public close(): void {
+		if (this.dec && this.dec.dispose) this.dec.dispose();
+		this.dec = null;
+		super.close();
+	}
 }
 
 const MAX_QUEUE = 8;
