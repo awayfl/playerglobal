@@ -5,8 +5,15 @@
  * For more information, see the entry for <codeph class="+ topic/ph pr-d/codeph ">Sound.id3</codeph> and
  * the ID3 tag definitions at <xref href="http://www.id3.org" class="- topic/xref ">http://www.id3.org</xref>.
  */
-export class ID3Info {
+import { ASObject } from '@awayfl/avm2';
+
+export class ID3Info extends ASObject {
+	static classInitializer: any = null;
+	static classSymbols: string[] = null;
+	static instanceSymbols: string[] = ['album!', 'artist!', 'comment!', 'genre!', 'songName!', 'track!', 'year!'];
+
 	constructor () {
+		super();
 
 	}
 

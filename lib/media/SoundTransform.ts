@@ -39,91 +39,68 @@ export class SoundTransform extends ASObject {
 	}
 
 	private _vol: number = 1;
-	private _pan: number = 0;
+	private _ll: number = 1;
+	private _lr: number = 0;
+	private _rl: number = 0;
+	private _rr: number = 1;
+
 	/**
 	 * Creates a SoundTransform object.
 	 * @param	vol	The volume, ranging from 0 (silent) to 1 (full volume).
-	 * @param	panning	The left-to-right panning of the sound, ranging from -1 (full pan left)
-	 *   to 1 (full pan right). A value of 0 represents no panning (center).
-	 * @langversion	3.0
-	 * @playerversion	Flash 9
-	 * @playerversion	Lite 4
-	 * @refpath
+	 * @param	panning	The left-to-right panning, ranging from -1 (full pan left) to 1 (full pan right).
+	 * A value of 0 represents no panning (balanced center between right and left).
 	 */
 	constructor (vol: number = 1, panning: number = 0) {
 		super();
 		this._vol = vol;
-		this._pan = panning;
+		this.pan = panning;
 	}
 
-	/**
-	 * A value, from 0 (none) to 1 (all), specifying how much of the left input is played in the
-	 * left speaker.
-	 */
 	public get leftToLeft (): number {
-		console.log('leftToLeft not implemented yet in flash/SoundTransform');
-		return 0;
+		return this._ll;
 	}
 
 	public set leftToLeft (leftToLeft: number) {
-		console.log('leftToLeft not implemented yet in flash/SoundTransform');
+		this._ll = leftToLeft;
 	}
 
-	/**
-	 * A value, from 0 (none) to 1 (all), specifying how much of the left input is played in the
-	 * right speaker.
-	 */
 	public get leftToRight (): number {
-		console.log('leftToRight not implemented yet in flash/SoundTransform');
-		return 0;
+		return this._lr;
 	}
 
 	public set leftToRight (leftToRight: number) {
-		console.log('leftToRight not implemented yet in flash/SoundTransform');
+		this._lr = leftToRight;
 	}
 
-	/**
-	 * The left-to-right panning of the sound, ranging from -1 (full pan left)
-	 * to 1 (full pan right). A value of 0 represents no panning (balanced center between
-	 * right and left).
-	 */
 	public get pan (): number {
-		return this._pan;
+		if (this._lr != 0 || this._rl != 0)
+			return 0;
+		return 1 - this._ll * this._ll;
 	}
 
 	public set pan (value: number) {
-		this._pan = value;
+		this._ll = Math.sqrt(1 - value);
+		this._rr = Math.sqrt(1 + value);
+		this._lr = 0;
+		this._rl = 0;
 	}
 
-	/**
-	 * A value, from 0 (none) to 1 (all), specifying how much of the right input is played in the
-	 * left speaker.
-	 */
 	public get rightToLeft (): number {
-		console.log('rightToLeft not implemented yet in flash/SoundTransform');
-		return 0;
+		return this._rl;
 	}
 
 	public set rightToLeft (rightToLeft: number) {
-		console.log('rightToLeft not implemented yet in flash/SoundTransform');
+		this._rl = rightToLeft;
 	}
 
-	/**
-	 * A value, from 0 (none) to 1 (all), specifying how much of the right input is played in the
-	 * right speaker.
-	 */
 	public get rightToRight (): number {
-		console.log('rightToRight not implemented yet in flash/SoundTransform');
-		return 0;
+		return this._rr;
 	}
 
 	public set rightToRight (rightToRight: number) {
-		console.log('rightToRight not implemented yet in flash/SoundTransform');
+		this._rr = rightToRight;
 	}
 
-	/**
-	 * The volume, ranging from 0 (silent) to 1 (full volume).
-	 */
 	public get volume (): number {
 		return this._vol;
 	}
@@ -134,4 +111,26 @@ export class SoundTransform extends ASObject {
 			: (value < 0 ? 0 : value);
 	}
 
+	public static _copy(source: SoundTransform, sec: any): SoundTransform {
+		const copy: SoundTransform = sec ? new sec.flash.media.SoundTransform() : new SoundTransform();
+		if (source) {
+			copy._vol = source._vol;
+			copy._ll = source._ll;
+			copy._lr = source._lr;
+			copy._rl = source._rl;
+			copy._rr = source._rr;
+		}
+		return copy;
+	}
+
+	public static _volume(source: SoundTransform): number {
+		const v = source ? +source._vol : 1;
+		return v > 0 ? v : 0;
+	}
+
+	public static _gains(source: SoundTransform, volume: number = 1): number[] {
+		if (!source)
+			return [volume, 0, 0, volume];
+		return [source._ll, source._lr, source._rl, source._rr].map(v => isFinite(v) ? v * volume : 0);
+	}
 }
