@@ -257,12 +257,14 @@ async function check(env, clip, ref, scenario, crop) {
 			}
 			if (dec.ts && (dec.ts.width !== ref[i].w || dec.ts.height !== ref[i].h))
 				fail(i, 'TS decoder dimensions changed to ' + dec.ts.width + 'x' + dec.ts.height);
-			if (scenario === 'ts-before-switch' && cropped && !switched && i > first + 1 && lateSwitch) {
+			const switchNow = scenario === 'ts-before-switch' && cropped && !switched && i > first + 1 && lateSwitch;
+			if (switchNow) {
 				// Switch while converting the current frame
 				await env.release();
 				switched = true;
 			}
 			compare(i);
+			if (switchNow && dec.wasm) wasmFrames++;
 		}
 
 		// Short clips may end before the delayed switch; switch while rendering the last frame
@@ -271,6 +273,7 @@ async function check(env, clip, ref, scenario, crop) {
 			switched = true;
 			const last = ref.length - 1;
 			if (last >= 0 && ref[last].ok) compare(last);
+			else render(dec);
 			if (dec.wasm) wasmFrames++;
 		}
 		if (scenario === 'wasm-unavailable' && wasmFrames) fail(0, 'unexpected WASM decoding');
