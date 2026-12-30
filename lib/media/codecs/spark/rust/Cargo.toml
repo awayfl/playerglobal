@@ -1,0 +1,17 @@
+[package]
+name = "spark-wasm"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+h263-rs = { path = "vendor/h263" }
+
+[profile.release]
+opt-level = "z"
+lto = true
+panic = "abort"
+codegen-units = 1
+strip = true
+
+[lib]
+crate-type = ["cdylib"]
