@@ -7,7 +7,7 @@ edition = "2021"
 h263-rs = { path = "vendor/h263" }
 
 [profile.release]
-opt-level = "z"
+opt-level = 3
 lto = true
 panic = "abort"
 codegen-units = 1

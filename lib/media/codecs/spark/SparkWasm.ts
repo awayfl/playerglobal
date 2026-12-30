@@ -1,18 +1,11 @@
 import { IVideoDecoder, H263Decoder, registerVideoDecoderFactory } from '@awayfl/swf-loader';
+import { loadCodecWasm, codecWasmExports, codecWasmFailed, ReplayHistory, CropState } from '../WasmCodec';
 
 // Sorenson Spark (FLV1) decoder in WebAssembly (spark.wasm), loaded on first Spark use.
-// The file is looked up in this order:
-// 1. window.AWAYFL_SPARK_WASM_URL, if set
-// 2. next to the running script (TestPlayer.js, the UMD bundle, ...)
-// 3. the playerglobal package on unpkg, using the package version
 
+const CODEC_DIR = 'spark';
 const WASM_FILE = 'spark.wasm';
-// Updated by copyVersionToIndex on npm version
-export const PLAYERGLOBAL_VERSION: string = '0.2.479';
-
-// Max packets / bytes kept for replay while spark.wasm loads; beyond this the stream stays on the TS decoder
-const MAX_HISTORY_PACKETS = 256;
-const MAX_HISTORY_BYTES = 8 * 1024 * 1024;
+const WASM_URL_VAR = 'AWAYFL_SPARK_WASM_URL';
 
 interface IWasmExports {
 	memory: WebAssembly.Memory;
@@ -26,68 +19,32 @@ interface IWasmExports {
 	spark_rgba(ptr: number): number;
 }
 
-let wasmExports: IWasmExports = null;
-let wasmFailed: boolean = false;
-let wasmLoading: Promise<void> = null;
-let scriptUrl: string = '';
-try {
-	const cs: any = typeof document !== 'undefined' ? document.currentScript : null;
-	if (cs && cs.src) scriptUrl = cs.src;
-} catch (e) { /* ignore */ }
-
-function dirOf(url: string): string {
-	const i = url.lastIndexOf('/');
-	return i >= 0 ? url.substr(0, i + 1) : '';
-}
-
-function wasmCandidates(): string[] {
-	const list: string[] = [];
-	const w: any = typeof window !== 'undefined' ? window : {};
-	if (w.AWAYFL_SPARK_WASM_URL) list.push(w.AWAYFL_SPARK_WASM_URL);
-	if (scriptUrl) list.push(dirOf(scriptUrl) + WASM_FILE);
-	// Module scripts have no currentScript; use the runtime script tag
-	try {
-		const scripts = document.getElementsByTagName('script');
-		for (let i = 0; i < scripts.length; i++) {
-			const src = scripts[i].src;
-			if (src && /\/(TestPlayer|playerglobal|awayfl)[^/]*\.js/.test(src)) {
-				const u = dirOf(src) + WASM_FILE;
-				if (list.indexOf(u) < 0) list.push(u);
-			}
-		}
-	} catch (e) { /* ignore */ }
-	list.push(WASM_FILE);
-	// Published with the package, resolvable on unpkg
-	list.push('https://unpkg.com/@awayfl/playerglobal@' + PLAYERGLOBAL_VERSION +
-		'/lib/media/codecs/spark/' + WASM_FILE);
-	return list;
-}
-
-function fetchWasm(urls: string[], i: number): Promise<IWasmExports> {
-	if (i >= urls.length) return Promise.reject(new Error('spark.wasm not found'));
-	return fetch(urls[i]).then((r) => {
-		if (!r.ok) throw new Error('HTTP ' + r.status);
-		return r.arrayBuffer();
-	}).then((buf) => WebAssembly.instantiate(buf, {})).then((res: any) => {
-		return <IWasmExports> (res.instance ? res.instance.exports : res.exports);
-	}).catch(() => fetchWasm(urls, i + 1));
-}
-
 export function loadSparkWasm(): Promise<void> {
-	if (!wasmLoading) {
-		if (typeof WebAssembly === 'undefined' || typeof fetch === 'undefined') {
-			wasmFailed = true;
-			wasmLoading = Promise.resolve();
-		} else {
-			wasmLoading = fetchWasm(wasmCandidates(), 0).then((e) => {
-				wasmExports = e;
-			}, () => {
-				wasmFailed = true;
-			});
-		}
-	}
-	return wasmLoading;
+	return loadCodecWasm(CODEC_DIR, WASM_FILE, WASM_URL_VAR);
 }
+
+function wasm(): IWasmExports {
+	return codecWasmExports<IWasmExports>(WASM_FILE);
+}
+
+interface IWasmHandle {
+	ptr: number;
+	inPtr: number;
+	inLen: number;
+}
+
+function freeHandle(h: IWasmHandle): void {
+	const e = wasm();
+	if (!e) return;
+	if (h.inPtr) e.spark_dealloc(h.inPtr, h.inLen);
+	if (h.ptr) e.spark_free(h.ptr);
+	h.inPtr = h.ptr = 0;
+	h.inLen = 0;
+}
+
+// Frees WASM memory of streams whose dispose() was never called
+const registry: any = typeof FinalizationRegistry !== 'undefined' ?
+	new FinalizationRegistry((h: IWasmHandle) => freeHandle(h)) : null;
 
 // One Spark stream decoded by the WASM module
 class WasmSpark implements IVideoDecoder {
@@ -98,9 +55,23 @@ class WasmSpark implements IVideoDecoder {
 	private inPtr: number = 0;
 	private inLen: number = 0;
 	private decoded: boolean = false;
+	private codedW: number = 0;
+	private codedH: number = 0;
+	private handle: IWasmHandle;
 
 	constructor() {
-		this.ptr = wasmExports.spark_new();
+		this.ptr = wasm().spark_new();
+		this.handle = { ptr: this.ptr, inPtr: 0, inLen: 0 };
+		if (registry) registry.register(this, this.handle, this);
+	}
+
+	// Coded picture size, before any crop applied by the player
+	public get codedWidth(): number {
+		return this.codedW;
+	}
+
+	public get codedHeight(): number {
+		return this.codedH;
 	}
 
 	public isKeyframe(data: Uint8Array): boolean {
@@ -108,21 +79,25 @@ class WasmSpark implements IVideoDecoder {
 	}
 
 	public decode(data: Uint8Array): boolean {
-		const e = wasmExports;
+		const e = wasm();
+		if (!this.ptr) return false;
 		if (!data.length)
 			return this.decoded;
 		try {
 			if (data.length > this.inLen) {
 				if (this.inPtr) e.spark_dealloc(this.inPtr, this.inLen);
+				this.inPtr = 0;
 				this.inLen = data.length;
 				this.inPtr = e.spark_alloc(this.inLen);
+				this.handle.inPtr = this.inPtr;
+				this.handle.inLen = this.inLen;
 			}
 			new Uint8Array(e.memory.buffer).set(data, this.inPtr);
 			const ok = e.spark_decode(this.ptr, this.inPtr, data.length) !== 0;
 			if (ok) {
 				this.decoded = true;
-				this.width = e.spark_width(this.ptr);
-				this.height = e.spark_height(this.ptr);
+				this.codedW = e.spark_width(this.ptr);
+				this.codedH = e.spark_height(this.ptr);
 			}
 			return ok;
 		} catch (err) {
@@ -131,18 +106,29 @@ class WasmSpark implements IVideoDecoder {
 	}
 
 	public toRGBA(out: Uint8ClampedArray): void {
-		if (!this.decoded) return;
-		const e = wasmExports;
+		if (!this.decoded || !this.ptr) return;
+		const e = wasm();
 		const p = e.spark_rgba(this.ptr);
-		const n = Math.min(out.length, this.width * this.height * 4);
-		out.set(new Uint8Array(e.memory.buffer, p, n));
+		const srcW = this.codedW;
+		const w = Math.min(this.width, srcW);
+		const h = Math.min(this.height, this.codedH);
+		if (w === srcW && out.length >= w * h * 4) {
+			out.set(new Uint8Array(e.memory.buffer, p, w * h * 4));
+			return;
+		}
+		// Cropped width: copy row by row using the decoded width as source stride
+		const src = new Uint8Array(e.memory.buffer);
+		for (let y = 0; y < h && (y + 1) * w * 4 <= out.length; y++) {
+			const s = p + y * srcW * 4;
+			out.set(src.subarray(s, s + w * 4), y * w * 4);
+		}
 	}
 
-	public free(): void {
-		const e = wasmExports;
-		if (this.inPtr) e.spark_dealloc(this.inPtr, this.inLen);
-		if (this.ptr) e.spark_free(this.ptr);
-		this.inPtr = this.ptr = 0;
+	public dispose(): void {
+		if (registry) registry.unregister(this);
+		freeHandle(this.handle);
+		this.ptr = this.inPtr = 0;
+		this.decoded = false;
 	}
 }
 
@@ -162,74 +148,86 @@ function sparkIsKeyframe(data: Uint8Array): boolean {
 	return read(2) === 0;
 }
 
-// Starts on the TS decoder while the WASM loads, then replays the packets into WASM
+// Starts on the TS decoder while the WASM loads, then replays the packets since the last keyframe
 export class SparkLazyDecoder implements IVideoDecoder {
 	public hasAlpha: boolean = false;
 	private ts: H263Decoder = new H263Decoder();
 	private wasm: WasmSpark = null;
-	private history: Uint8Array[] = [];
-	private historyBytes: number = 0;
-	// Set when the replay history exceeds its cap; the stream then stays on the TS decoder
-	private keepTS: boolean = false;
+	private history: ReplayHistory = new ReplayHistory();
+	private crop: CropState = new CropState();
+	private disposed: boolean = false;
 
 	constructor() {
 		loadSparkWasm();
 	}
 
 	public get width(): number {
-		return this.wasm ? this.wasm.width : this.ts.width;
+		return this.wasm ? this.wasm.width : (this.ts ? this.ts.width : 0);
 	}
 
 	public set width(v: number) {
-		if (this.wasm) this.wasm.width = v;
-		else this.ts.width = v;
+		const d = this.wasm || this.ts;
+		if (d) this.crop.setWidth(d, v);
 	}
 
 	public get height(): number {
-		return this.wasm ? this.wasm.height : this.ts.height;
+		return this.wasm ? this.wasm.height : (this.ts ? this.ts.height : 0);
 	}
 
 	public set height(v: number) {
-		if (this.wasm) this.wasm.height = v;
-		else this.ts.height = v;
+		const d = this.wasm || this.ts;
+		if (d) this.crop.setHeight(d, v);
 	}
 
 	public isKeyframe(data: Uint8Array): boolean {
-		return this.ts ? this.ts.isKeyframe(data) : this.wasm.isKeyframe(data);
+		return this.ts ? this.ts.isKeyframe(data) : sparkIsKeyframe(data);
 	}
 
-	// Switch to WASM once loaded, replaying everything decoded so far
+	// Switch to WASM once loaded, replaying packets since the last keyframe
 	private switchToWasm(): void {
-		if (this.wasm || this.keepTS || !wasmExports) return;
+		if (this.wasm || this.disposed || this.history.overflow || !wasm()) return;
 		const w = new WasmSpark();
-		for (let i = 0; i < this.history.length; i++)
-			w.decode(this.history[i]);
-		// Keep crop applied by the player (width/height can be reduced after decode)
-		w.width = this.ts.width;
-		w.height = this.ts.height;
+		const h = this.history.packets;
+		for (let i = 0; i < h.length; i++)
+			w.decode(h[i]);
+		// Keep crop applied by the player
+		if (this.ts.width > 0) w.width = this.ts.width;
+		if (this.ts.height > 0) w.height = this.ts.height;
 		this.wasm = w;
-		this.history = [];
+		this.history.reset();
 		this.ts = null;
 	}
 
 	public decode(data: Uint8Array): boolean {
-		if (!this.wasm && wasmExports) this.switchToWasm();
-		if (this.wasm) return this.wasm.decode(data);
-		if (!wasmFailed && !this.keepTS) {
-			this.history.push(data.slice());
-			this.historyBytes += data.length;
-			if (this.history.length > MAX_HISTORY_PACKETS || this.historyBytes > MAX_HISTORY_BYTES) {
-				this.history = [];
-				this.keepTS = true;
-			}
+		if (this.disposed) return false;
+		if (!this.wasm && data.length && this.isKeyframe(data))
+			this.history.reset();
+		if (!this.wasm && wasm()) this.switchToWasm();
+		if (this.wasm) {
+			const ok = this.wasm.decode(data);
+			if (ok) this.crop.update(this.wasm, this.wasm.codedWidth, this.wasm.codedHeight);
+			return ok;
 		}
-		return this.ts.decode(data);
+		if (!codecWasmFailed(WASM_FILE))
+			this.history.push(data);
+		const ok = this.ts.decode(data);
+		if (ok) this.crop.update(this.ts, this.ts.width, this.ts.height);
+		return ok;
 	}
 
 	public toRGBA(out: Uint8ClampedArray): void {
-		if (!this.wasm && wasmExports) this.switchToWasm();
+		if (this.disposed) return;
+		if (!this.wasm && wasm()) this.switchToWasm();
 		if (this.wasm) this.wasm.toRGBA(out);
-		else this.ts.toRGBA(out);
+		else if (this.ts) this.ts.toRGBA(out);
+	}
+
+	public dispose(): void {
+		this.disposed = true;
+		if (this.wasm) this.wasm.dispose();
+		this.wasm = null;
+		this.ts = null;
+		this.history.reset();
 	}
 }
 

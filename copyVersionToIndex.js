@@ -22,10 +22,3 @@ fs.readFile("./index.ts", 'utf8', function(err, data) {
         console.log("Updated ./index.ts with inserted version ", process.env.npm_package_version);
     }); 
 });           
-
-// keep the unpkg fallback version of the Spark WASM loader in sync
-fs.readFile("./lib/media/codecs/spark/SparkWasm.ts", 'utf8', function(err, data) {
-    if (err) return;
-    data = data.replace(/(PLAYERGLOBAL_VERSION: string = ')([^']*)(')/, "$1"+process.env.npm_package_version+"$3");
-    fs.writeFile("./lib/media/codecs/spark/SparkWasm.ts", data, function(err) {});
-});

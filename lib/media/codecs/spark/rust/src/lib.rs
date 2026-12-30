@@ -7,6 +7,8 @@ pub struct Spark {
     rgba: Vec<u8>,
     width: u32,
     height: u32,
+    // RGBA is converted on demand, when the frame is read
+    dirty: bool,
 }
 
 #[no_mangle]
@@ -29,6 +31,7 @@ pub extern "C" fn spark_new() -> *mut Spark {
         rgba: Vec::new(),
         width: 0,
         height: 0,
+        dirty: false,
     }))
 }
 
@@ -40,7 +43,8 @@ pub unsafe extern "C" fn spark_free(s: *mut Spark) {
 #[no_mangle]
 pub unsafe extern "C" fn spark_decode(s: *mut Spark, data: *const u8, len: usize) -> u32 {
     let s = &mut *s;
-    let input = std::slice::from_raw_parts(data, len).to_vec();
+    // Decode straight from the input buffer in WASM memory
+    let input = std::slice::from_raw_parts(data, len);
     let mut reader = H263Reader::from_source(Cursor::new(input));
     if s.state.decode_next_picture(&mut reader).is_err() {
         return 0;
@@ -50,11 +54,26 @@ pub unsafe extern "C" fn spark_decode(s: *mut Spark, data: *const u8, len: usize
         None => return 0,
     };
     let (w, h) = match pic.format().into_width_and_height() {
-        Some(d) => (d.0 as usize, d.1 as usize),
+        Some(d) => (d.0 as u32, d.1 as u32),
         None => return 0,
     };
-    s.width = w as u32;
-    s.height = h as u32;
+    s.width = w;
+    s.height = h;
+    s.dirty = true;
+    1
+}
+
+fn convert(s: &mut Spark) {
+    if !s.dirty {
+        return;
+    }
+    s.dirty = false;
+    let pic = match s.state.get_last_picture() {
+        Some(p) => p,
+        None => return,
+    };
+    let w = s.width as usize;
+    let h = s.height as usize;
     let ys = pic.luma_samples_per_row();
     let cs = pic.chroma_samples_per_row();
     let (y, u, v) = pic.as_yuv();
@@ -72,16 +91,18 @@ pub unsafe extern "C" fn spark_decode(s: *mut Spark, data: *const u8, len: usize
             o += 4;
         }
     }
-    1
 }
 
 fn clamp(v: i32) -> u8 {
     if v < 0 { 0 } else if v > 255 { 255 } else { v as u8 }
 }
 
+// Converts the last picture if needed and returns RGBA rows of spark_width pixels
 #[no_mangle]
 pub unsafe extern "C" fn spark_rgba(s: *mut Spark) -> *const u8 {
-    (*s).rgba.as_ptr()
+    let s = &mut *s;
+    convert(s);
+    s.rgba.as_ptr()
 }
 
 #[no_mangle]
@@ -93,4 +114,3 @@ pub unsafe extern "C" fn spark_width(s: *mut Spark) -> u32 {
 pub unsafe extern "C" fn spark_height(s: *mut Spark) -> u32 {
     (*s).height
 }
-
