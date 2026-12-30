@@ -87,6 +87,7 @@ impl VP56Parser for VP6BR {
                     self.var_thresh <<= 5;
                 }
                 self.mv_thresh                  = bc.read_bits(3) as u8;
+                // AwayFL patch (upstream nihav-vp6 b412f20): reset the interpolation flag
                 self.bicubic                    = false;
             } else {
                 self.bicubic                    = bc.read_bool();
@@ -325,6 +326,8 @@ impl VP56Parser for VP6BR {
             }
         }
         let copy_mode = (mx == 0) && (my == 0);
+        // AwayFL patch (upstream nihav-vp6 b412f20): honour the bitstream bicubic flag and
+        // offset the variance window by the fractional MV bits, as FFmpeg does
         let mut bicubic = !copy_mode && is_luma && (self.profile == VP6_ADVANCED_PROFILE) && !self.autosel_pm && self.bicubic;
         if is_luma && !copy_mode && (self.profile == VP6_ADVANCED_PROFILE) && self.autosel_pm {
             let mv_limit = 1 << (self.mv_thresh + 1);
