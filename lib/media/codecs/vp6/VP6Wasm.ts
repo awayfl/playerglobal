@@ -53,12 +53,16 @@ function wasmCandidates(): string[] {
 	} catch (e) { /* ignore */ }
 	list.push(WASM_FILE);
 	// Published with the package, resolvable on unpkg
-	list.push('https://unpkg.com/@awayfl/playerglobal@' + PLAYERGLOBAL_VERSION +
+	const ver = PLAYERGLOBAL_VERSION.indexOf('__') < 0 ? '@' + PLAYERGLOBAL_VERSION : '';
+	list.push('https://unpkg.com/@awayfl/playerglobal' + ver +
 		'/lib/media/codecs/vp6/' + WASM_FILE);
 	return list;
 }
 
-const PLAYERGLOBAL_VERSION: string = '0.2.479';
+// Stamped from package.json during build
+const PLAYERGLOBAL_VERSION: string = '__PLAYERGLOBAL_VERSION__';
+const MAX_HISTORY_FRAMES: number = 300;
+const MAX_HISTORY_BYTES: number = 4 * 1024 * 1024;
 
 function fetchWasm(urls: string[], i: number): Promise<IWasmExports> {
 	if (i >= urls.length) return Promise.reject(new Error('vp6.wasm not found'));
@@ -152,6 +156,8 @@ export class VP6LazyDecoder implements IVideoDecoder {
 	private ts: VP6Decoder;
 	private wasm: WasmVP6 = null;
 	private history: Uint8Array[] = [];
+	private historyBytes: number = 0;
+	private historyOverflow: boolean = false;
 	private width0: number;
 	private height0: number;
 
@@ -182,32 +188,49 @@ export class VP6LazyDecoder implements IVideoDecoder {
 	}
 
 	public isKeyframe(data: Uint8Array): boolean {
-		return this.ts.isKeyframe(data);
+		return this.wasm ? this.wasm.isKeyframe(data) : this.ts.isKeyframe(data);
 	}
 
-	// Switch to WASM once loaded, replaying everything decoded so far
+	// Switch to WASM once loaded, replaying packets since the last keyframe
 	private switchToWasm(): void {
-		if (this.wasm || !wasmExports) return;
+		if (this.wasm || !wasmExports || this.historyOverflow) return;
 		const w = new WasmVP6(this.hasAlpha, this.width0, this.height0);
 		for (let i = 0; i < this.history.length; i++)
 			w.decode(this.history[i]);
 		// Keep crop applied by the player (width/height can be reduced after decode)
-		w.width = this.ts.width;
-		w.height = this.ts.height;
+		if (this.ts.width > 0) w.width = this.ts.width;
+		if (this.ts.height > 0) w.height = this.ts.height;
 		this.wasm = w;
 		this.history = [];
+		this.historyBytes = 0;
 		this.ts = null;
 	}
 
 	public decode(data: Uint8Array): boolean {
-		if (!this.wasm && wasmExports) this.switchToWasm();
+		if (!this.wasm && this.isKeyframe(data)) {
+			this.history = [];
+			this.historyBytes = 0;
+			this.historyOverflow = false;
+		}
+		if (!this.wasm && wasmExports && !this.historyOverflow)
+			this.switchToWasm();
 		if (this.wasm) return this.wasm.decode(data);
-		if (!wasmFailed) this.history.push(data.slice());
+		if (!wasmFailed && !this.historyOverflow) {
+			if (this.history.length < MAX_HISTORY_FRAMES && this.historyBytes + data.length <= MAX_HISTORY_BYTES) {
+				this.history.push(data.slice());
+				this.historyBytes += data.length;
+			} else {
+				this.history = [];
+				this.historyBytes = 0;
+				this.historyOverflow = true;
+			}
+		}
 		return this.ts.decode(data);
 	}
 
 	public toRGBA(out: Uint8ClampedArray): void {
-		if (!this.wasm && wasmExports) this.switchToWasm();
+		if (!this.wasm && wasmExports && !this.historyOverflow)
+			this.switchToWasm();
 		if (this.wasm) this.wasm.toRGBA(out);
 		else this.ts.toRGBA(out);
 	}

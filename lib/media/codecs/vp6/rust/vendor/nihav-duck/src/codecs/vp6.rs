@@ -87,6 +87,7 @@ impl VP56Parser for VP6BR {
                     self.var_thresh <<= 5;
                 }
                 self.mv_thresh                  = bc.read_bits(3) as u8;
+                self.bicubic                    = false;
             } else {
                 self.bicubic                    = bc.read_bool();
             }
@@ -324,20 +325,16 @@ impl VP56Parser for VP6BR {
             }
         }
         let copy_mode = (mx == 0) && (my == 0);
-        let mut bicubic = !copy_mode && is_luma && self.bicubic;
-        if is_luma && !copy_mode && (self.profile == VP6_ADVANCED_PROFILE) {
-            if !self.autosel_pm {
-                bicubic = true;
-            } else {
-                let mv_limit = 1 << (self.mv_thresh + 1);
-                if (mv.x.abs() <= mv_limit) && (mv.y.abs() <= mv_limit) {
-                    let mut var_off = 16 * 2 + 2;
-                    if mv.x < 0 { var_off += 1; }
-                    if mv.y < 0 { var_off += 16; }
-                    let var = calc_variance(&tmp_blk[var_off..], 16);
-                    if var >= self.var_thresh {
-                        bicubic = true;
-                    }
+        let mut bicubic = !copy_mode && is_luma && (self.profile == VP6_ADVANCED_PROFILE) && !self.autosel_pm && self.bicubic;
+        if is_luma && !copy_mode && (self.profile == VP6_ADVANCED_PROFILE) && self.autosel_pm {
+            let mv_limit = 1 << (self.mv_thresh + 1);
+            if (mv.x.abs() <= mv_limit) && (mv.y.abs() <= mv_limit) {
+                let mut var_off = 16 * 2 + 2;
+                if msx > sx { var_off += 1; }
+                if msy > sy { var_off += 16; }
+                let var = calc_variance(&tmp_blk[var_off..], 16);
+                if var >= self.var_thresh {
+                    bicubic = true;
                 }
             }
         }

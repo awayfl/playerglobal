@@ -3,7 +3,7 @@ use nihav_core::codecs::{NABufferType, NADecoderSupport, NAVideoInfo, YUV420_FOR
 use nihav_duck::codecs::vp6::{VP56Decoder, VP56Parser, VP6BR};
 use nihav_duck::codecs::vpcommon::{BoolCoder, VP_YUVA420_FORMAT};
 
-struct VP6 {
+pub struct VP6 {
     dec: VP56Decoder,
     br: VP6BR,
     supp: NADecoderSupport,
