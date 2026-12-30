@@ -10,7 +10,6 @@ use crate::types::{
     PictureOption, PictureTypeCode, MPPTYPE_OPTIONS, OPPTYPE_OPTIONS,
 };
 use std::collections::HashMap;
-use std::io::Read;
 
 /// All state necessary to decode a successive series of H.263 pictures.
 pub struct H263State {
@@ -104,13 +103,11 @@ impl H263State {
 
     /// Parse a picture from the reader using the current state's decoder
     /// options.
-    pub fn parse_picture<R>(
+    pub fn parse_picture(
         &self,
-        reader: &mut H263Reader<R>,
+        reader: &mut H263Reader<'_>,
         previous_picture: Option<&Picture>,
     ) -> Result<Option<Picture>>
-    where
-        R: Read,
     {
         decode_picture(reader, self.decoder_options, previous_picture)
     }
@@ -140,9 +137,7 @@ impl H263State {
     /// is OK, but seeking the reader to a new position is not. In order to
     /// seek to a new position, you must discard all existing decoder state,
     /// then seek to the position of a valid I frame and begin decoding anew.
-    pub fn decode_next_picture<R>(&mut self, reader: &mut H263Reader<R>) -> Result<()>
-    where
-        R: Read,
+    pub fn decode_next_picture(&mut self, reader: &mut H263Reader<'_>) -> Result<()>
     {
         reader.with_transaction(|reader| {
             let next_picture = self

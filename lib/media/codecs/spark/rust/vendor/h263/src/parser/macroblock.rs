@@ -9,7 +9,6 @@ use crate::types::{
     CodedBlockPattern, HalfPel, Macroblock, MacroblockType, MotionVector, Picture, PictureOption,
     PictureTypeCode,
 };
-use std::io::Read;
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum BlockPatternEntry {
@@ -193,9 +192,7 @@ const MODB_TABLE: [Entry<(bool, bool)>; 5] = [
     End((true, true)),   //11, slot 4
 ];
 
-fn decode_cbpb<R>(reader: &mut H263Reader<R>) -> Result<CodedBlockPattern>
-where
-    R: Read,
+fn decode_cbpb(reader: &mut H263Reader<'_>) -> Result<CodedBlockPattern>
 {
     reader.with_transaction(|reader| {
         let cbp0 = reader.read_bits::<u8>(1)? == 1;
@@ -254,9 +251,7 @@ const CBPY_TABLE_INTRA: [Entry<Option<[bool; 4]>>; 33] = [
     End(Some([true, true, true, true])),     //11, slot 32
 ];
 
-fn decode_dquant<R>(reader: &mut H263Reader<R>) -> Result<i8>
-where
-    R: Read,
+fn decode_dquant(reader: &mut H263Reader<'_>) -> Result<i8>
 {
     reader.with_transaction(|reader| {
         Ok(match reader.read_bits::<u8>(2)? {
@@ -411,13 +406,11 @@ const MVD_TABLE: [Entry<Option<f32>>; 130] = [
 ///
 /// This currently only handles standard range motion vectors, not unrestricted
 /// ones.
-fn decode_motion_vector<R>(
-    reader: &mut H263Reader<R>,
+fn decode_motion_vector(
+    reader: &mut H263Reader<'_>,
     picture: &Picture,
     running_options: PictureOption,
 ) -> Result<MotionVector>
-where
-    R: Read,
 {
     reader.with_transaction(|reader| {
         if running_options.contains(PictureOption::UNRESTRICTED_MOTION_VECTORS)
@@ -442,13 +435,11 @@ where
 /// present on the currently-decoded picture. This is not entirely equivalent
 /// to the current picture's option set as some options can carry forward from
 /// picture to picture without being explicitly mentioned.
-pub fn decode_macroblock<R>(
-    reader: &mut H263Reader<R>,
+pub fn decode_macroblock(
+    reader: &mut H263Reader<'_>,
     picture: &Picture,
     running_options: PictureOption,
 ) -> Result<Macroblock>
-where
-    R: Read,
 {
     reader.with_transaction(|reader| {
         let is_coded: u8 = if matches!(picture.picture_type, PictureTypeCode::IFrame) {
