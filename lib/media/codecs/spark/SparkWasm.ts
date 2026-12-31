@@ -1,5 +1,5 @@
-import { IVideoDecoder, registerVideoDecoderFactory } from '@awayfl/swf-loader';
-import { loadCodecWasm, codecWasmExports, codecWasmFailed, ReplayHistory } from '../WasmCodec';
+import { IVideoDecoder, registerVideoDecoderFactory, registerVideoCodecPreload } from '@awayfl/swf-loader';
+import { loadCodecWasm, codecWasmExports, codecWasmFailed, codecWasmSettled, ReplayHistory } from '../WasmCodec';
 
 // Sorenson Spark (FLV1) decoder in WebAssembly (spark.wasm), loaded on first Spark use.
 
@@ -270,3 +270,10 @@ function sparkFactory(codec: number): IVideoDecoder {
 }
 
 registerVideoDecoderFactory(sparkFactory);
+
+// Preload Spark when a SWF defines an embedded Spark video; null once loaded or failed
+registerVideoCodecPreload((codec: number): Promise<void> => {
+	if (codec !== 2) return null;
+	const p = loadSparkWasm();
+	return codecWasmSettled(WASM_FILE) ? null : p;
+});

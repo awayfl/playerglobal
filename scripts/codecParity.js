@@ -86,6 +86,7 @@ function environment(unavailable) {
 
 	const swf = Object.create(null);
 	swf.registerVideoDecoderFactory = () => {};
+	swf.registerVideoCodecPreload = () => {};
 	const context = vm.createContext({
 		console, window: {}, document: { currentScript: null, getElementsByTagName: () => [] },
 		fetch: fetchFile, WebAssembly, Uint8Array, Uint8ClampedArray, Int8Array, Int16Array, Uint16Array,
