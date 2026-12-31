@@ -1,37 +1,20 @@
 'use strict';
-// Compare the lazy WASM codecs with the plain TS decoders.
-// Usage: node scripts/codecParity.js [file.flv | directory ...] [--swf-loader path]
+// Compare the lazy WASM codecs with the stored reference output in codecParity/reference.json.
+// Usage: node scripts/codecParity.js [file.flv | directory ...]
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 const root = path.resolve(__dirname, '..');
 const ts = require(path.join(root, 'node_modules', 'typescript'));
 
-const args = process.argv.slice(2);
-let swfRoot = '';
-const inputs = [];
-for (let i = 0; i < args.length; i++) {
-	if (args[i] === '--swf-loader') swfRoot = path.resolve(args[++i]);
-	else inputs.push(path.resolve(args[i]));
-}
+const crypto = require('crypto');
+const inputs = process.argv.slice(2).map((p) => path.resolve(p));
 
-function findDir(name, start) {
-	let dir = start;
-	while (true) {
-		const p = path.join(dir, 'node_modules', name);
-		if (fs.existsSync(p)) return fs.realpathSync(p);
-		const parent = path.dirname(dir);
-		if (parent === dir) throw new Error('Cannot find ' + name);
-		dir = parent;
-	}
-}
-
-if (!swfRoot) swfRoot = findDir('@awayfl/swf-loader', root);
 let tsLib;
 try {
 	tsLib = require(require.resolve('tslib', { paths: [root] }));
 } catch (e) {
-	tsLib = require(findDir('tslib', root));
+	tsLib = require('tslib');
 }
 
 const codecs = path.join(root, 'lib', 'media', 'codecs');
@@ -132,12 +115,6 @@ function environment(unavailable) {
 		return mod.exports;
 	}
 
-	// Source checkout or published swf-loader package
-	let video = path.join(swfRoot, 'lib', 'factories', 'video');
-	if (!fs.existsSync(path.join(video, 'H263Decoder.ts')) && !fs.existsSync(path.join(video, 'H263Decoder.js')))
-		video = path.join(swfRoot, 'dist', 'lib', 'factories', 'video');
-	swf.H263Decoder = load(path.join(video, 'H263Decoder')).H263Decoder;
-	if (hasVP6) swf.VP6Decoder = load(path.join(video, 'VP6Decoder')).VP6Decoder;
 	const spark = load(path.join(codecs, 'spark', 'SparkWasm'));
 	const vp6 = hasVP6 ? load(path.join(codecs, 'vp6', 'VP6Wasm')) : null;
 	const shared = load(path.join(codecs, 'WasmCodec'));
@@ -152,29 +129,12 @@ function environment(unavailable) {
 	return { swf, spark, vp6, shared, release };
 }
 
-function plain(env, codec) {
-	return codec === 2 ? new env.swf.H263Decoder() : new env.swf.VP6Decoder(codec === 5, 0, 0);
-}
-
 function lazy(env, codec) {
 	return codec === 2 ? new env.spark.SparkLazyDecoder() : new env.vp6.VP6LazyDecoder(codec === 5, 0, 0);
 }
 
-function cropPixels(f, w, h) {
-	const out = new Uint8ClampedArray(w * h * 4);
-	for (let y = 0; y < h; y++)
-		out.set(f.pixels.subarray(y * f.w * 4, (y * f.w + w) * 4), y * w * 4);
-	return out;
-}
-
-function difference(a, b) {
-	if (a.length !== b.length) return 999;
-	let m = 0;
-	for (let i = 0; i < a.length; i++) {
-		const d = Math.abs(a[i] - b[i]);
-		if (d > m) m = d;
-	}
-	return m;
+function hash(a) {
+	return crypto.createHash('sha256').update(a).digest('hex').slice(0, 32);
 }
 
 function render(dec) {
@@ -185,21 +145,11 @@ function render(dec) {
 	return out;
 }
 
-function reference(env, clip) {
-	const dec = plain(env, clip.codec);
-	return clip.frames.map((p) => {
-		const ok = dec.decode(p);
-		if (!ok) return { ok: false };
-		return { ok: true, w: dec.width, h: dec.height, pixels: render(dec) };
-	});
-}
-
-async function check(env, clip, ref, scenario, crop) {
+// scenario: 'ready' (WASM loaded first), 'delayed' (WASM loads mid-stream), 'unavailable'
+async function check(env, clip, ref, scenario, crop, releaseAt) {
 	const dec = lazy(env, clip.codec);
-	const direct = clip.codec === 2 ? null : plain(env, clip.codec);
-	const first = ref.findIndex((f) => f.ok);
-	let max = 0, failures = 0, tsFrames = 0, wasmFrames = 0;
-	let cropped = false, switched = false;
+	let failures = 0, compared = 0;
+	let cropped = false, released = scenario !== 'delayed';
 	const errors = [];
 	const fail = (i, msg) => {
 		failures++;
@@ -208,6 +158,7 @@ async function check(env, clip, ref, scenario, crop) {
 
 	const compare = (i) => {
 		const f = ref[i];
+		if (!f) return;
 		const w = f.w - (cropped && crop ? crop[0] : 0);
 		const h = f.h - (cropped && crop ? crop[1] : 0);
 		if (dec.width !== w || dec.height !== h) {
@@ -215,122 +166,120 @@ async function check(env, clip, ref, scenario, crop) {
 			return;
 		}
 		const out = render(dec);
-		let d = difference(out, cropPixels(f, w, h));
-		if (direct) {
-			if (direct.width !== w || direct.height !== h) fail(i, 'direct TS size differs');
-			else d = Math.max(d, difference(out, render(direct)));
-		}
-		max = Math.max(max, d);
-		if (d) fail(i, 'max diff ' + d);
+		const expected = cropped && crop ? f.crops[crop.join('/')] : f.hash;
+		compared++;
+		if (hash(Buffer.from(out.buffer, out.byteOffset, out.byteLength)) !== expected)
+			fail(i, 'output differs from reference');
 	};
 
+	// Show the picture replayed when the WASM finished loading, as the players do
+	const showReplayed = (i) => {
+		if (i < 0 || !dec.ready) return false;
+		if (crop && !cropped) {
+			dec.width -= crop[0];
+			dec.height -= crop[1];
+			cropped = true;
+		}
+		compare(i);
+		return true;
+	};
+
+	let lastOk = -1;
 	try {
 		for (let i = 0; i < clip.frames.length; i++) {
-			// Stay on TS for one more frame after cropping, then switch to WASM
-			const lateSwitch = crop && crop[0] === 3;
-			if (scenario === 'ts-before-switch' && cropped && !switched && i > first + 1 && !lateSwitch) {
+			if (!released && i === releaseAt) {
 				await env.release();
-				switched = true;
+				released = true;
+				showReplayed(lastOk);
 			}
 			const ok = dec.decode(clip.frames[i]);
-			if (direct) {
-				const directOk = direct.decode(clip.frames[i]);
-				if (directOk !== ref[i].ok) fail(i, 'direct TS decode returned ' + directOk);
+			if (scenario === 'unavailable') {
+				if (ok || dec.ready) fail(i, 'decoded without WASM');
+				continue;
 			}
-			if (ok !== ref[i].ok) {
-				max = 999;
-				fail(i, 'decode returned ' + ok + ', TS returned ' + ref[i].ok);
+			if (!released) {
+				if (ok) fail(i, 'decoded before the WASM loaded');
+				if (ref[i]) lastOk = i;
+				continue;
 			}
-			if (dec.wasm) wasmFrames++;
-			else tsFrames++;
-			if (!ok || !ref[i].ok) continue;
-
-			if (crop && i === first) {
+			if (ok !== !!ref[i]) {
+				fail(i, 'decode returned ' + ok + ', reference ' + !!ref[i]);
+				continue;
+			}
+			if (!ok) continue;
+			lastOk = i;
+			if (crop && !cropped) {
 				// Same as MediaPlayer: reduce the decoder's reported size after the first frame
 				dec.width -= crop[0];
 				dec.height -= crop[1];
-				if (direct) {
-					direct.width -= crop[0];
-					direct.height -= crop[1];
-				}
 				cropped = true;
 			}
-			if (dec.ts && (dec.ts.width !== ref[i].w || dec.ts.height !== ref[i].h))
-				fail(i, 'TS decoder dimensions changed to ' + dec.ts.width + 'x' + dec.ts.height);
-			const switchNow = scenario === 'ts-before-switch' && cropped && !switched && i > first + 1 && lateSwitch;
-			if (switchNow) {
-				// Switch while converting the current frame
-				await env.release();
-				switched = true;
-			}
 			compare(i);
-			if (switchNow && dec.wasm) wasmFrames++;
 		}
-
-		// Short clips may end before the delayed switch; switch while rendering the last frame
-		if (scenario === 'ts-before-switch' && !switched) {
+		if (!released) {
 			await env.release();
-			switched = true;
-			const last = ref.length - 1;
-			if (last >= 0 && ref[last].ok) compare(last);
-			else render(dec);
-			if (dec.wasm) wasmFrames++;
+			released = true;
 		}
-		if (scenario === 'wasm-unavailable' && wasmFrames) fail(0, 'unexpected WASM decoding');
-		if (scenario === 'ts-before-switch' && crop && (!tsFrames || !wasmFrames))
-			fail(0, 'did not cover both TS and WASM');
-		if (scenario === 'after-switch' && crop && (tsFrames || !wasmFrames))
-			fail(0, 'did not decode entirely on WASM');
+		if (scenario === 'delayed' && lastOk >= 0 && compared === 0 && !showReplayed(lastOk))
+			fail(lastOk, 'queued packets were not replayed');
+		if (scenario !== 'unavailable' && !compared) fail(-1, 'no frame compared');
 	} catch (e) {
 		fail(-1, e && e.message ? e.message : String(e));
 	} finally {
 		dec.dispose();
 	}
-	return { max, failures, errors };
+	return { failures, errors };
 }
 
 const crops = [[6, 6], [3, 0], [0, 5], [1, 1]];
 
 async function main() {
+	const reference = JSON.parse(fs.readFileSync(path.join(__dirname, 'codecParity', 'reference.json'), 'utf8'));
 	const files = [];
 	for (const p of inputs) collect(p, files);
 	const clips = files.map(parseFlv).filter((c) => c.codec === 2 || (hasVP6 && (c.codec === 4 || c.codec === 5)));
 	if (!clips.length) throw new Error('No supported FLV clips found');
 
 	let failed = 0, checks = 0;
-	for (const scenario of ['ts-before-switch', 'after-switch', 'wasm-unavailable']) {
-		const env = environment(scenario === 'wasm-unavailable');
-		if (scenario === 'after-switch') await env.release();
-		if (scenario === 'wasm-unavailable') {
+	for (const scenario of ['delayed', 'ready', 'unavailable']) {
+		const env = environment(scenario === 'unavailable');
+		if (scenario === 'ready') await env.release();
+		if (scenario === 'unavailable') {
 			await env.release();
 			if (!env.shared.codecWasmFailed('spark.wasm')) throw new Error('Expected WASM loading to fail');
 		}
 		console.log('== ' + scenario);
-		let scenarioMax = 0, scenarioFailed = 0;
+		let scenarioFailed = 0;
 		for (const clip of clips) {
-			const ref = reference(env, clip);
-			if (!ref.some((f) => f.ok)) throw new Error('No decodable frames in ' + clip.file);
+			const name = path.basename(clip.file);
+			const entry = reference.clips[name];
+			if (!entry) throw new Error('No reference for ' + name);
+			const ref = entry.frames;
+			if (ref.length !== clip.frames.length) throw new Error('Reference frame count differs for ' + name);
 			const cases = [];
-			if (scenario === 'after-switch') cases.push(null);
-			cases.push(...crops);
-			let max = 0, bad = 0;
+			if (scenario === 'ready') cases.push(null);
+			cases.push.apply(cases, crops);
+			// Delayed loads at the first frame, a third of the way in, and after the last frame
+			const points = scenario === 'delayed' ? [1, Math.max(1, Math.floor(clip.frames.length / 3)), clip.frames.length] : [0];
+			let bad = 0;
 			for (const crop of cases) {
-				// A delayed load must start fresh, so use a new environment for this scenario
-				const e = scenario === 'ts-before-switch' ? environment(false) : env;
-				const r = await check(e, clip, ref, scenario, crop);
-				checks++;
-				max = Math.max(max, r.max);
-				bad += r.failures;
-				if (r.failures) {
-					failed++;
-					console.log('FAIL', path.basename(clip.file), crop ? 'crop ' + crop.join('/') : 'uncropped', r.errors.join('; '));
+				for (const at of points) {
+					const e = scenario === 'delayed' ? environment(false) : env;
+					const r = await check(e, clip, ref, scenario, crop, at);
+					checks++;
+					bad += r.failures;
+					if (r.failures) {
+						failed++;
+						console.log('FAIL', name, crop ? 'crop ' + crop.join('/') : 'uncropped',
+							scenario === 'delayed' ? 'load at ' + at : '', r.errors.join('; '));
+					}
 				}
 			}
-			scenarioMax = Math.max(scenarioMax, max);
 			scenarioFailed += bad;
-			console.log(path.basename(clip.file).padEnd(30), 'frames=' + ref.length, 'maxDiff=' + max, 'failures=' + bad);
+			const ties = ref.filter((f) => f && f.tsDiff).length;
+			console.log(name.padEnd(30), 'frames=' + ref.length, 'failures=' + bad + (ties ? ' tsTieFrames=' + ties : ''));
 		}
-		console.log('summary', scenario, 'clips=' + clips.length, 'maxDiff=' + scenarioMax, 'failures=' + scenarioFailed);
+		console.log('summary', scenario, 'clips=' + clips.length, 'failures=' + scenarioFailed);
 	}
 	console.log((failed ? 'FAILED' : 'PASSED') + ': ' + checks + ' checks, ' + failed + ' failed');
 	if (failed) process.exitCode = 1;

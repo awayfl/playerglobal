@@ -105,7 +105,7 @@ export function codecWasmFailed(file: string): boolean {
 	return !s || s.failed;
 }
 
-// Packets decoded on the TS decoder since the last keyframe, replayed into WASM
+// Packets queued since the last keyframe while the WASM loads, then replayed into it
 export class ReplayHistory {
 	public packets: Uint8Array[] = [];
 	public bytes: number = 0;
@@ -129,81 +129,5 @@ export class ReplayHistory {
 		}
 		this.packets.push(data.slice());
 		this.bytes += data.length;
-	}
-}
-
-// Keeps the cropped output size of a lazy decoder without changing the TS decoder's dimensions
-export class CropState {
-	private codedW: number = 0;
-	private codedH: number = 0;
-	private cropW: number = 0;
-	private cropH: number = 0;
-	private outW: number = 0;
-	private outH: number = 0;
-	private hasW: boolean = false;
-	private hasH: boolean = false;
-	private buffer: Uint8ClampedArray = null;
-
-	// Call after a successful decode with the coded picture size
-	public update(codedW: number, codedH: number): void {
-		if (codedW !== this.codedW || codedH !== this.codedH) {
-			this.codedW = codedW;
-			this.codedH = codedH;
-			this.cropW = this.cropH = 0;
-		}
-		this.outW = codedW - this.cropW;
-		this.outH = codedH - this.cropH;
-		this.hasW = this.hasH = true;
-	}
-
-	// Apply the output size to the WASM decoder, whose converter uses it
-	public apply(dec: { width: number; height: number }): void {
-		dec.width = this.outW;
-		dec.height = this.outH;
-	}
-
-	public getWidth(dec: { width: number }): number {
-		return this.hasW ? this.outW : dec.width;
-	}
-
-	public getHeight(dec: { height: number }): number {
-		return this.hasH ? this.outH : dec.height;
-	}
-
-	public setWidth(v: number): void {
-		this.outW = v;
-		this.hasW = true;
-		this.cropW = this.codedW > v ? this.codedW - v : 0;
-	}
-
-	public setHeight(v: number): void {
-		this.outH = v;
-		this.hasH = true;
-		this.cropH = this.codedH > v ? this.codedH - v : 0;
-	}
-
-	// Convert the full TS picture, then copy the cropped area
-	public toRGBA(ts: { width: number; height: number; toRGBA(out: Uint8ClampedArray): void },
-		out: Uint8ClampedArray): void {
-		const srcW = ts.width, srcH = ts.height;
-		const w = this.getWidth(ts), h = this.getHeight(ts);
-		if (w === srcW && h === srcH) {
-			ts.toRGBA(out);
-			return;
-		}
-		const size = srcW * srcH * 4;
-		if (!this.buffer || this.buffer.length !== size)
-			this.buffer = new Uint8ClampedArray(size);
-		ts.toRGBA(this.buffer);
-		const cw = Math.max(0, Math.min(w, srcW));
-		const ch = Math.max(0, Math.min(h, srcH));
-		for (let y = 0; y < ch && (y + 1) * cw * 4 <= out.length; y++) {
-			const s = y * srcW * 4;
-			out.set(this.buffer.subarray(s, s + cw * 4), y * cw * 4);
-		}
-	}
-
-	public dispose(): void {
-		this.buffer = null;
 	}
 }
