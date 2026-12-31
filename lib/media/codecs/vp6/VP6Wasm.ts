@@ -1,5 +1,5 @@
-import { IVideoDecoder, VP6Decoder, registerVideoDecoderFactory } from '@awayfl/swf-loader';
-import { loadCodecWasm, codecWasmExports, codecWasmFailed, ReplayHistory, CropState } from '../WasmCodec';
+import { IVideoDecoder, registerVideoDecoderFactory } from '@awayfl/swf-loader';
+import { loadCodecWasm, codecWasmExports, codecWasmFailed, ReplayHistory } from '../WasmCodec';
 
 // VP6/VP6A decoder in WebAssembly (vp6.wasm), loaded on first VP6 use.
 
@@ -55,6 +55,10 @@ class WasmVP6 implements IVideoDecoder {
 	private inPtr: number = 0;
 	private inLen: number = 0;
 	private decoded: boolean = false;
+
+	public get hasPicture(): boolean {
+		return this.decoded;
+	}
 	private codedW: number = 0;
 	private codedH: number = 0;
 	private handle: IWasmHandle;
@@ -141,66 +145,86 @@ function vp6IsKeyframe(data: Uint8Array, alpha: boolean): boolean {
 	return data.length > i && !(data[i] & 0x80);
 }
 
-// Starts on the TS decoder while the WASM loads, then replays the packets since the last keyframe
+// Queues packets while the WASM loads, then replays those since the last keyframe
 export class VP6LazyDecoder implements IVideoDecoder {
 	public hasAlpha: boolean;
-	private ts: VP6Decoder;
-	private wasm: WasmVP6 = null;
-	private history: ReplayHistory = new ReplayHistory();
-	private crop: CropState = new CropState();
-	private disposed: boolean = false;
 	private width0: number;
 	private height0: number;
+	private wasm: WasmVP6 = null;
+	private history: ReplayHistory = new ReplayHistory();
+	private disposed: boolean = false;
+	// Queued packets were dropped at the history cap before the WASM loaded
+	private lost: boolean = false;
+	// Output size requested by the player before or after the first decode
+	private outW: number = -1;
+	private outH: number = -1;
 
 	constructor(alpha: boolean, width: number, height: number) {
 		this.hasAlpha = alpha;
 		this.width0 = width;
 		this.height0 = height;
-		this.ts = new VP6Decoder(alpha, width, height);
-		loadVP6Wasm();
+		loadVP6Wasm().then(() => this.switchToWasm());
+	}
+
+	// True once a picture has been decoded
+	public get ready(): boolean {
+		return !!this.wasm && this.wasm.hasPicture;
 	}
 
 	public get width(): number {
-		const d: { width: number } = this.wasm || this.ts;
-		return d ? this.crop.getWidth(d) : 0;
+		if (this.outW >= 0) return this.outW;
+		return this.wasm && this.wasm.hasPicture ? this.wasm.width : this.width0;
 	}
 
 	public set width(v: number) {
-		if (this.wasm || this.ts) {
-			this.crop.setWidth(v);
-			if (this.wasm) this.wasm.width = v;
-		}
+		this.outW = v;
+		if (this.wasm) this.wasm.width = v;
 	}
 
 	public get height(): number {
-		const d: { height: number } = this.wasm || this.ts;
-		return d ? this.crop.getHeight(d) : 0;
+		if (this.outH >= 0) return this.outH;
+		return this.wasm && this.wasm.hasPicture ? this.wasm.height : this.height0;
 	}
 
 	public set height(v: number) {
-		if (this.wasm || this.ts) {
-			this.crop.setHeight(v);
-			if (this.wasm) this.wasm.height = v;
-		}
+		this.outH = v;
+		if (this.wasm) this.wasm.height = v;
 	}
 
 	public isKeyframe(data: Uint8Array): boolean {
-		return this.ts ? this.ts.isKeyframe(data) : vp6IsKeyframe(data, this.hasAlpha);
+		return vp6IsKeyframe(data, this.hasAlpha);
 	}
 
-	// Switch to WASM once loaded, replaying packets since the last keyframe
+	// Create the WASM decoder and replay the queued packets
 	private switchToWasm(): void {
-		if (this.wasm || this.disposed || this.history.overflow || !wasm()) return;
+		if (this.wasm || this.disposed || !wasm()) return;
 		const w = new WasmVP6(this.hasAlpha, this.width0, this.height0);
-		const h = this.history.packets;
-		for (let i = 0; i < h.length; i++)
-			w.decode(h[i]);
-		// Keep crop applied by the player
-		if (this.ts.width > 0) w.width = this.crop.getWidth(this.ts);
-		if (this.ts.height > 0) w.height = this.crop.getHeight(this.ts);
+		if (!this.history.overflow) {
+			const h = this.history.packets;
+			for (let i = 0; i < h.length; i++)
+				w.decode(h[i]);
+		}
 		this.wasm = w;
+		this.applySize();
+		this.lost = this.history.overflow;
 		this.history.reset();
-		this.ts = null;
+	}
+
+	private codedW: number = 0;
+	private codedH: number = 0;
+
+	// Output is the coded size unless the player cropped it; a size change drops the crop
+	private applySize(): void {
+		const w = this.wasm;
+		if (w.codedWidth !== this.codedW || w.codedHeight !== this.codedH) {
+			this.codedW = w.codedWidth;
+			this.codedH = w.codedHeight;
+			this.outW = this.outH = -1;
+		}
+		if (this.codedW > 0) {
+			w.width = this.outW >= 0 ? this.outW : this.codedW;
+			w.height = this.outH >= 0 ? this.outH : this.codedH;
+		}
 	}
 
 	public decode(data: Uint8Array): boolean {
@@ -209,34 +233,31 @@ export class VP6LazyDecoder implements IVideoDecoder {
 			this.history.reset();
 		if (!this.wasm && wasm()) this.switchToWasm();
 		if (this.wasm) {
-			const ok = this.wasm.decode(data);
-			if (ok) {
-				this.crop.update(this.wasm.codedWidth, this.wasm.codedHeight);
-				this.crop.apply(this.wasm);
+			// Packets lost to the history cap cannot be replayed; wait for a keyframe
+			if (this.lost && !this.wasm.hasPicture) {
+				if (!(data.length && this.isKeyframe(data))) return false;
+				this.lost = false;
 			}
+			const ok = this.wasm.decode(data);
+			if (ok) this.applySize();
 			return ok;
 		}
 		if (!codecWasmFailed(WASM_FILE))
 			this.history.push(data);
-		const ok = this.ts.decode(data);
-		if (ok) this.crop.update(this.ts.width, this.ts.height);
-		return ok;
+		return false;
 	}
 
 	public toRGBA(out: Uint8ClampedArray): void {
 		if (this.disposed) return;
 		if (!this.wasm && wasm()) this.switchToWasm();
 		if (this.wasm) this.wasm.toRGBA(out);
-		else if (this.ts) this.crop.toRGBA(this.ts, out);
 	}
 
 	public dispose(): void {
 		this.disposed = true;
 		if (this.wasm) this.wasm.dispose();
 		this.wasm = null;
-		this.ts = null;
 		this.history.reset();
-		this.crop.dispose();
 	}
 }
 

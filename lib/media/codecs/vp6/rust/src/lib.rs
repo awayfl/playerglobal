@@ -142,7 +142,7 @@ fn clamp(v: i32) -> u8 {
     if v < 0 { 0 } else if v > 255 { 255 } else { v as u8 }
 }
 
-// BT.601 limited range to straight-alpha RGBA, same as the TS decoder
+// BT.601 limited range to straight-alpha RGBA, same as the former TypeScript decoder
 #[no_mangle]
 pub unsafe extern "C" fn vp6_rgba(s: *mut VP6) -> *const u8 {
     let s = &mut *s;
