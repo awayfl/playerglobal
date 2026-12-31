@@ -1,4 +1,5 @@
 //! Internal reader adapter for reading H.263 bitstreams.
+// AwayFL patch (upstream e57fb0d): the bit reader reads the packet slice directly through a 64-bit bit cache
 
 use crate::error::{Error, Result};
 use crate::parser::vlc::{Entry, Table};

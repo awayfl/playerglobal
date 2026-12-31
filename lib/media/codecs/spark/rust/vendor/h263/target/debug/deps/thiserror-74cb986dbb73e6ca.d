@@ -1,0 +1,14 @@
+/tmp/crop-fix/spark/lib/media/codecs/spark/rust/vendor/h263/target/debug/deps/libthiserror-74cb986dbb73e6ca.rmeta: /home/box/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.27/src/lib.rs /home/box/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.27/src/aserror.rs /home/box/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.27/src/display.rs /home/box/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.27/src/var.rs /home/box/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.27/src/private.rs /tmp/crop-fix/spark/lib/media/codecs/spark/rust/vendor/h263/target/debug/build/thiserror-5d602deee7e7e788/out/private.rs
+
+/tmp/crop-fix/spark/lib/media/codecs/spark/rust/vendor/h263/target/debug/deps/libthiserror-74cb986dbb73e6ca.rlib: /home/box/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.27/src/lib.rs /home/box/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.27/src/aserror.rs /home/box/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.27/src/display.rs /home/box/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.27/src/var.rs /home/box/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.27/src/private.rs /tmp/crop-fix/spark/lib/media/codecs/spark/rust/vendor/h263/target/debug/build/thiserror-5d602deee7e7e788/out/private.rs
+
+/tmp/crop-fix/spark/lib/media/codecs/spark/rust/vendor/h263/target/debug/deps/thiserror-74cb986dbb73e6ca.d: /home/box/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.27/src/lib.rs /home/box/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.27/src/aserror.rs /home/box/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.27/src/display.rs /home/box/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.27/src/var.rs /home/box/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.27/src/private.rs /tmp/crop-fix/spark/lib/media/codecs/spark/rust/vendor/h263/target/debug/build/thiserror-5d602deee7e7e788/out/private.rs
+
+/home/box/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.27/src/lib.rs:
+/home/box/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.27/src/aserror.rs:
+/home/box/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.27/src/display.rs:
+/home/box/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.27/src/var.rs:
+/home/box/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.27/src/private.rs:
+/tmp/crop-fix/spark/lib/media/codecs/spark/rust/vendor/h263/target/debug/build/thiserror-5d602deee7e7e788/out/private.rs:
+
+# env-dep:OUT_DIR=/tmp/crop-fix/spark/lib/media/codecs/spark/rust/vendor/h263/target/debug/build/thiserror-5d602deee7e7e788/out

@@ -164,6 +164,11 @@ export class SparkLazyDecoder implements IVideoDecoder {
 		loadSparkWasm().then(() => this.switchToWasm());
 	}
 
+	// True while the WASM module is still loading
+	public get loading(): boolean {
+		return !this.disposed && !this.wasm && !codecWasmFailed(WASM_FILE);
+	}
+
 	// True once a picture has been decoded
 	public get ready(): boolean {
 		return !!this.wasm && this.wasm.codedWidth > 0;
