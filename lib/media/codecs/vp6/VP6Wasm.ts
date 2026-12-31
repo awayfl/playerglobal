@@ -1,5 +1,5 @@
-import { IVideoDecoder, registerVideoDecoderFactory } from '@awayfl/swf-loader';
-import { loadCodecWasm, codecWasmExports, codecWasmFailed, ReplayHistory } from '../WasmCodec';
+import { IVideoDecoder, registerVideoDecoderFactory, registerVideoCodecPreload } from '@awayfl/swf-loader';
+import { loadCodecWasm, codecWasmExports, codecWasmFailed, codecWasmSettled, ReplayHistory } from '../WasmCodec';
 
 // VP6/VP6A decoder in WebAssembly (vp6.wasm), loaded on first VP6 use.
 
@@ -274,3 +274,10 @@ function vp6Factory(codec: number, width: number, height: number): IVideoDecoder
 }
 
 registerVideoDecoderFactory(vp6Factory);
+
+// Preload VP6 when a SWF defines an embedded VP6/VP6A video; null once loaded or failed
+registerVideoCodecPreload((codec: number): Promise<void> => {
+	if (codec !== 4 && codec !== 5) return null;
+	const p = loadVP6Wasm();
+	return codecWasmSettled(WASM_FILE) ? null : p;
+});
