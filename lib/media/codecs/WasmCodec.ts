@@ -100,6 +100,12 @@ export function codecWasmExports<T extends ICodecWasm>(file: string): T {
 	return s ? <T> s.exports : null;
 }
 
+// True once the codec loaded or failed, so callers need not wait for it
+export function codecWasmSettled(file: string): boolean {
+	const s = codecs[file];
+	return !!s && (!!s.exports || s.failed);
+}
+
 export function codecWasmFailed(file: string): boolean {
 	const s = codecs[file];
 	return !s || s.failed;
