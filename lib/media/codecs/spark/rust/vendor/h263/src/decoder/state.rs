@@ -1,4 +1,5 @@
 //! H.263 decoder core
+// AwayFL patch (upstream e57fb0d): reader signatures follow the slice-based bit reader, and motion compensation uses the padded row stride
 
 use crate::decoder::cpu::{gather, idct_channel, inverse_rle, mv_decode, predict_candidate};
 use crate::decoder::picture::DecodedPicture;
@@ -191,6 +192,7 @@ impl H263State {
 
             let is_sorenson = self.is_sorenson();
             loop {
+                // AwayFL patch (upstream e57fb0d): a Sorenson picture ends at its last macroblock
                 // A Sorenson picture ends with its last macroblock. What
                 // follows isn't part of it: some encoders pad Sorenson
                 // pictures with a zero byte, which would otherwise be read as

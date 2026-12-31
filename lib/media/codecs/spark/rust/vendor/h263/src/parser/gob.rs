@@ -1,4 +1,5 @@
 //! Group-of-blocks
+// AwayFL patch (upstream e57fb0d): reader signatures follow the slice-based bit reader
 
 use crate::decoder::DecoderOption;
 use crate::error::{Error, Result};

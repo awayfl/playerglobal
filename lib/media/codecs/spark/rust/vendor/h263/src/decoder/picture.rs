@@ -1,4 +1,5 @@
 //! Decoded picture type
+// AwayFL patch (upstream e57fb0d): pictures are padded to whole macroblocks so motion compensation reads the coded edge pixels
 
 use std::vec;
 

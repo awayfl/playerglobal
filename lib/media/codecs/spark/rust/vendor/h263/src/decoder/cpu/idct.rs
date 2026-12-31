@@ -1,4 +1,5 @@
 //! Inverse discrete cosine transform
+// AwayFL patch (upstream e57fb0d): the IDCT uses f64 with accurate cosines, matching the former TypeScript decoder
 
 // TODO: Restore this when f32::cos is a const fn.
 /*

@@ -1,4 +1,5 @@
 //! Macroblock decoding
+// AwayFL patch (upstream e57fb0d): reader signatures follow the slice-based bit reader
 
 #![allow(clippy::unusual_byte_groupings)]
 

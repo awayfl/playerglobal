@@ -429,6 +429,13 @@ export class SoftwareMediaPlayer extends MediaBase {
 	private clock: number = 0;
 	private stamp: number = 0;
 	private ended: boolean = false;
+	// Audio waits while a lazy decoder loads, so sound stays in sync with the first picture
+	private audioHeld: boolean = false;
+
+	// True while the decoder's WASM module is still loading
+	private get decoderLoading(): boolean {
+		return !!this.dec && (<any> this.dec).loading === true;
+	}
 
 	public load(flv: FLVDemuxer, size: number, streaming: boolean = false): void {
 		this.flv = flv;
@@ -454,7 +461,10 @@ export class SoftwareMediaPlayer extends MediaBase {
 			this.stamp = performance.now();
 			this.host.onReady();
 			if (this.closed) return;
-			this.startElement();
+			if (this.decoderLoading)
+				this.audioHeld = true;
+			else
+				this.startElement();
 			this.startTimer();
 			this.tick();
 		}, 0);
@@ -474,7 +484,8 @@ export class SoftwareMediaPlayer extends MediaBase {
 
 	private advance(): void {
 		const now = performance.now();
-		if (!this.paused && this.ready && !this.ended) {
+		// Hold the clock until a lazy decoder has loaded, so playback starts at the first frame
+		if (!this.paused && this.ready && !this.ended && !(this.shown < 0 && this.decoderLoading)) {
 			this.clock += (now - this.stamp) / 1000;
 			// Follow the audio clock when it drifts
 			if (this.el && !this.el.paused && !this.el.ended && this.el.currentTime > 0 &&
@@ -492,6 +503,11 @@ export class SoftwareMediaPlayer extends MediaBase {
 		this.runScripts(this.clock);
 		if (this.closed) return;
 		this.decodeTo(this.clock);
+		if (this.audioHeld && !this.decoderLoading) {
+			this.audioHeld = false;
+			this.stamp = performance.now();
+			this.startElement();
+		}
 		if (!this.streaming && !this.paused && !this.closed && this.clock >= this.flv.duration) {
 			this.ended = true;
 			this.runScripts(Infinity);
