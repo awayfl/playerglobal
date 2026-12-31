@@ -59,6 +59,7 @@ class WasmVP6 implements IVideoDecoder {
 	public get hasPicture(): boolean {
 		return this.decoded;
 	}
+
 	private codedW: number = 0;
 	private codedH: number = 0;
 	private handle: IWasmHandle;
@@ -164,6 +165,11 @@ export class VP6LazyDecoder implements IVideoDecoder {
 		this.width0 = width;
 		this.height0 = height;
 		loadVP6Wasm().then(() => this.switchToWasm());
+	}
+
+	// True while the WASM module is still loading
+	public get loading(): boolean {
+		return !this.disposed && !this.wasm && !codecWasmFailed(WASM_FILE);
 	}
 
 	// True once a picture has been decoded
