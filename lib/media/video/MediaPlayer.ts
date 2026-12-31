@@ -424,6 +424,8 @@ export class SoftwareMediaPlayer extends MediaBase {
 	public streaming: boolean = false;
 	private dec: IVideoDecoder;
 	private idx: number = -1;
+	// Last packet index whose picture was drawn
+	private shown: number = -1;
 	private clock: number = 0;
 	private stamp: number = 0;
 	private ended: boolean = false;
@@ -507,7 +509,11 @@ export class SoftwareMediaPlayer extends MediaBase {
 				this.decodedFrames++;
 			}
 		}
+		// Packets queued while a lazy decoder loaded are replayed once it is ready
+		if (!ok && this.idx > this.shown && (<any> this.dec).ready)
+			ok = true;
 		if (!ok) return;
+		this.shown = this.idx;
 		if (!this.image) {
 			const d: any = this.dec;
 			if (this.flv.cropW || this.flv.cropH) {
