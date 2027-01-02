@@ -240,6 +240,7 @@ export class BitmapData extends ASObject implements IBitmapDrawable, IAssetAdapt
 		smoothing: boolean = false,
 		quality: string = null
 	): void {
+		flushOpenShaderFills(source);
 		this._adaptee.draw(
 			source.adaptee,
 			matrix?.adaptee,

@@ -390,7 +390,8 @@ export function writeOutputToBitmapData(
 	height: number,
 	dst: BitmapData,
 	dx: number = 0,
-	dy: number = 0
+	dy: number = 0,
+	cover: Uint8ClampedArray | null = null
 ): void {
 	const adaptee = dst.adaptee;
 	const dstW = adaptee.width;
@@ -410,16 +411,23 @@ export function writeOutputToBitmapData(
 
 	for (let y = y0; y < y1; y++) {
 		const sy = y - dy;
+		const row = sy * width;
 		for (let x = x0; x < x1; x++) {
 			const sx = x - dx;
-			const sp = (sy * width + sx) * outChannels;
+			const pi = row + sx;
+			const c = cover ? cover[pi] : 255;
+			if (c === 0) {
+				dp += 4;
+				continue;
+			}
+			const sp = pi * outChannels;
 			const r = outBuf[sp];
 			const g = outChannels >= 2 ? outBuf[sp + 1] : 0;
 			const b = outChannels >= 3 ? outBuf[sp + 2] : 0;
 
 			if (outChannels >= 4) {
 				const aByte = Math.round(clamp01(outBuf[sp + 3]) * 255);
-				argb[dp] = aByte;
+				argb[dp] = c < 255 ? Math.round(aByte * c / 255) : aByte;
 				if (aByte === 0) {
 					argb[dp + 1] = 0;
 					argb[dp + 2] = 0;
@@ -433,7 +441,7 @@ export function writeOutputToBitmapData(
 					argb[dp + 3] = bPm >= aByte ? 255 : Math.round((bPm * 255) / aByte);
 				}
 			} else {
-				argb[dp] = 255;
+				argb[dp] = c;
 				argb[dp + 1] = Math.round(clamp01(r) * 255);
 				argb[dp + 2] = Math.round(clamp01(g) * 255);
 				argb[dp + 3] = Math.round(clamp01(b) * 255);
@@ -453,7 +461,8 @@ export function writeRGBA8ToBitmapData(
 	height: number,
 	dst: BitmapData,
 	dx: number = 0,
-	dy: number = 0
+	dy: number = 0,
+	cover: Uint8ClampedArray | null = null
 ): void {
 	const adaptee = dst.adaptee;
 	const dstW = adaptee.width;
@@ -472,16 +481,23 @@ export function writeRGBA8ToBitmapData(
 
 	for (let y = y0; y < y1; y++) {
 		const sy = y - dy;
+		const row = sy * width;
 		for (let x = x0; x < x1; x++) {
 			const sx = x - dx;
-			const sp = (sy * width + sx) * 4;
+			const pi = row + sx;
+			const c = cover ? cover[pi] : 255;
+			if (c === 0) {
+				dp += 4;
+				continue;
+			}
+			const sp = pi * 4;
 			const rPm = rgba[sp];
 			const gPm = rgba[sp + 1];
 			const bPm = rgba[sp + 2];
 
 			if (outChannels >= 4) {
 				const aByte = rgba[sp + 3];
-				argb[dp] = aByte;
+				argb[dp] = c < 255 ? Math.round(aByte * c / 255) : aByte;
 				if (aByte === 0) {
 					argb[dp + 1] = 0;
 					argb[dp + 2] = 0;
@@ -492,7 +508,7 @@ export function writeRGBA8ToBitmapData(
 					argb[dp + 3] = bPm >= aByte ? 255 : Math.round((bPm * 255) / aByte);
 				}
 			} else {
-				argb[dp] = 255;
+				argb[dp] = c;
 				argb[dp + 1] = rPm;
 				argb[dp + 2] = gPm;
 				argb[dp + 3] = bPm;
