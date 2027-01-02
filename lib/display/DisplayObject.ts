@@ -970,7 +970,7 @@ export class DisplayObject extends EventDispatcher implements IDisplayObjectAdap
 	 * root property is set.
 	 */
 	public get root(): DisplayObject {
-		return this.adaptee.isAVMScene ? this : (<DisplayObject> this.adaptee.parent?.adapter)?.root;
+		return this._isStage || this.adaptee.isAVMScene ? this : (<DisplayObject> this.adaptee.parent?.adapter)?.root;
 	}
 
 	/**
