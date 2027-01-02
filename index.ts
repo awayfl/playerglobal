@@ -3,7 +3,7 @@ import './lib/media/codecs/spark/SparkWasm';
 
 import './lib/media/codecs/vp6/VP6Wasm';
 
-console.debug("AwayFL - PlayerGlobal - 0.2.485");
+console.debug("AwayFL - PlayerGlobal - 0.2.486");
 
 export { Sprite } from './lib/display/Sprite';
 export { MovieClip } from './lib/display/MovieClip';
