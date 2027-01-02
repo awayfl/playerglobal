@@ -4,48 +4,58 @@ import { Point } from './Point';
 import { Matrix3D } from './Matrix3D';
 import { SecurityDomain } from '../SecurityDomain';
 
+// projection values, shared by every wrapper of one display object
+export class PerspectiveProjectionData {
+	constructor(
+		public fieldOfView: number = 55,
+		public centerX: number = 250,
+		public centerY: number = 250,
+		// width used for focalLength (stage width once set on a display object)
+		public width: number = 500) {
+	}
+
+	public set(fieldOfView: number, centerX: number, centerY: number, width: number) {
+		this.fieldOfView = fieldOfView;
+		this.centerX = centerX;
+		this.centerY = centerY;
+		this.width = width;
+	}
+}
+
 export class PerspectiveProjection extends ASObject {
 	static classInitializer: any = null;
 
-	public _fieldOfView: number;
-	public _centerX: number;
-	public _centerY: number;
+	public _data: PerspectiveProjectionData;
 
-	// width used for focalLength (stage width once set on a display object)
-	public _width: number;
-
-	constructor(fieldOfView: number = 55, centerX: number = 250, centerY: number = 250, width: number = 500) {
+	constructor(data: PerspectiveProjectionData = null) {
 		super();
 
-		this._fieldOfView = fieldOfView;
-		this._centerX = centerX;
-		this._centerY = centerY;
-		this._width = width;
+		this._data = data instanceof PerspectiveProjectionData ? data : new PerspectiveProjectionData();
 	}
 
 	public get fieldOfView(): number {
-		return this._fieldOfView;
+		return this._data.fieldOfView;
 	}
 
 	public set fieldOfView(value: number) {
-		this._fieldOfView = +value;
+		this._data.fieldOfView = +value;
 	}
 
 	public get focalLength(): number {
-		return this._width / 2 / Math.tan(this._fieldOfView * Math.PI / 360);
+		return this._data.width / 2 / Math.tan(this._data.fieldOfView * Math.PI / 360);
 	}
 
 	public set focalLength(value: number) {
-		this._fieldOfView = Math.atan(this._width / 2 / value) * 360 / Math.PI;
+		this._data.fieldOfView = Math.atan(this._data.width / 2 / value) * 360 / Math.PI;
 	}
 
 	public get projectionCenter(): Point {
-		return new (<SecurityDomain> this.sec).flash.geom.Point(this._centerX, this._centerY);
+		return new (<SecurityDomain> this.sec).flash.geom.Point(this._data.centerX, this._data.centerY);
 	}
 
 	public set projectionCenter(value: Point) {
-		this._centerX = value.x;
-		this._centerY = value.y;
+		this._data.centerX = value.x;
+		this._data.centerY = value.y;
 	}
 
 	public toMatrix3D(): Matrix3D {

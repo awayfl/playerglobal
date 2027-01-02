@@ -884,11 +884,21 @@ export class TextField extends InteractiveObject {
 	 *   To get the text in HTML form, use the htmlText property.
 	 */
 	public get text (): string {
-		return (<AwayTextField> this._adaptee).text;
+		const text: string = (<AwayTextField> this._adaptee).text;
+
+		// Flash separates lines with '\r'
+		return text && text.indexOf('\n') != -1 ? text.replace(/\n/g, '\r') : text;
 	}
 
 	public set text (value: string) {
-		(<AwayTextField> this._adaptee).text = value;
+		const textField: AwayTextField = <AwayTextField> this._adaptee;
+		const stored: string = textField.text;
+
+		// preserve formatting when the normalized text returned by the getter is assigned back
+		if (value !== stored && value === this.text)
+			value = stored;
+
+		textField.text = value;
 	}
 
 	/**
