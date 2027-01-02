@@ -57,6 +57,7 @@ import { URLVariables } from './net/URLVariables';
 import { SharedObject } from './net/SharedObject';
 import { LoaderContext } from './system/LoaderContext';
 import { Sound } from './media/Sound';
+import { ID3Info } from './media/ID3Info';
 import { TextFormat } from './text/TextFormat';
 import { AXSecurityDomain, ByteArray, XMLNode } from '@awayfl/avm2';
 import { Sprite } from './display/Sprite';
@@ -208,6 +209,7 @@ export class SecurityDomain extends AXSecurityDomain {
 			ByteArray: ByteArray
 		},
 		media: {
+			ID3Info: ID3Info,
 			Sound: Sound,
 			SoundChannel: SoundChannel,
 			SoundTransform: SoundTransform,

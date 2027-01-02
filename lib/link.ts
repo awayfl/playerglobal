@@ -110,7 +110,6 @@ import { NetStatusEvent } from './events/NetStatusEvent';
 import { OutputProgressEvent } from './events/OutputProgressEvent';
 import { PressAndTapGestureEvent } from './events/PressAndTapGestureEvent';
 import { ProgressEvent } from './events/ProgressEvent';
-import { SampleDataEvent } from './events/SampleDataEvent';
 import { ShaderEvent } from './events/ShaderEvent';
 import { SoftKeyboardEvent } from './events/SoftKeyboardEvent';
 import { SoftKeyboardTrigger } from './events/SoftKeyboardTrigger';
@@ -145,6 +144,7 @@ import { ShaderFilter } from './filters/ShaderFilter';
 import { NumberFormatter } from './globalization/NumberFormatter';
 
 import { Sound } from './media/Sound';
+import { ID3Info } from './media/ID3Info';
 import { SoundChannel } from './media/SoundChannel';
 import { SoundTransform } from './media/SoundTransform';
 import { SoundMixer } from './media/SoundMixer';
@@ -433,7 +433,8 @@ export function initLink() {
 	M('flash.events.PressAndTabGestureEvent', PressAndTapGestureEvent);
 	M('flash.events.ProgressEvent', ProgressEvent);
 	//M('flash.events.RemoteNotificationEvent', RemoteNotificationEvent);//AIR
-	M('flash.events.SampleDataEvent', SampleDataEvent);
+	// runs from the AS3 builtin
+	//M('flash.events.SampleDataEvent', SampleDataEvent);
 	//M('flash.events.ScreenMouseEvent', ScreenMouseEvent);//AIR
 	//M('flash.events.SecurityErrorEvent', SecurityErrorEvent);
 	//M('flash.events.ServerSocketConnectEvent', ServerSocketConnectEvent);//AIR
@@ -525,7 +526,7 @@ export function initLink() {
 	//M('flash.media.H264Level', H264Level);
 	//M('flash.media.H264Profile', H264Profile);
 	//M('flash.media.H264VideoStreamSettings', H264VideoStreamSettings);
-	//M('flash.media.ID3Info', ID3Info);
+	M('flash.media.ID3Info', ID3Info);
 	//M('flash.media.MediaPromise', MediaPromise);//AIR
 	//M('flash.media.MediaType', MediaType);//AIR
 	//M('flash.media.Microphone', Microphone);

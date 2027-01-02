@@ -6,6 +6,9 @@ import { BitmapData } from '../BitmapData';
 import { Shader } from '../Shader';
 import { ShaderData } from '../ShaderData';
 import { ShaderInput } from '../ShaderInput';
+import { Settings } from '../../Settings';
+import { unpackToRGBA } from './PBJConvert';
+import { getPBJJit, PBJJitInput, PBJJitKernel, runPBJJit } from './PBJJit';
 import { PBJParamBinding, PBJSampler } from './PBJEvaluator';
 import { PBJProgram, pbjTypeComponentCount } from './PBJParser';
 
@@ -23,6 +26,18 @@ export interface PBJJobSnapshot {
 	program: PBJProgram;
 	params: PBJParamBinding[];
 	samplers: (PBJSampler | null)[];
+}
+
+// Scratch buffers for synchronous use only; the data must not outlive the call.
+const _scratch: Float32Array[] = [];
+
+function allocFloats(len: number, slot: number): Float32Array {
+	if (slot < 0) return new Float32Array(len);
+	let buf = _scratch[slot];
+	if (!buf || buf.length !== len) {
+		buf = _scratch[slot] = new Float32Array(len);
+	}
+	return buf;
 }
 
 // Convert BitmapData (unmultiplied ARGB bytes) to premultiplied float RGBA sampler.
@@ -61,7 +76,8 @@ export function shaderInputToSampler(
 	sec: SecurityDomain,
 	name: string,
 	channels: number,
-	si: ShaderInput | null
+	si: ShaderInput | null,
+	scratchSlot: number = -1
 ): PBJSampler {
 	if (!si || !si.input) {
 		sec.throwError('ArgumentError', PBJErrors.FragmentInputMissing, name);
@@ -84,15 +100,8 @@ export function shaderInputToSampler(
 			sec.throwError('ArgumentError', PBJErrors.FragmentInputTooSmall, name);
 		}
 		const count = w * h;
-		const out = new Float32Array(count * 4);
-		let sp = 0;
-		for (let i = 0; i < count; i++) {
-			const o = i * 4;
-			out[o] = channels >= 1 ? src[sp++] : 0;
-			out[o + 1] = channels >= 2 ? src[sp++] : 0;
-			out[o + 2] = channels >= 3 ? src[sp++] : 0;
-			out[o + 3] = channels >= 4 ? src[sp++] : 1;
-		}
+		const out = allocFloats(count * 4, scratchSlot);
+		unpackToRGBA(src, out, count, channels);
 		return { width: w, height: h, channels, data: out, isFloat: true };
 	}
 
@@ -108,20 +117,25 @@ export function shaderInputToSampler(
 			sec.throwError('ArgumentError', PBJErrors.FragmentInputTooSmall, name);
 		}
 		const raw: any = (input as any)._buffer;
-		const dv = raw instanceof Uint8Array ? new DataView(raw.buffer, raw.byteOffset, (input as ByteArray).length) : new DataView(raw, 0, (input as ByteArray).length);
 		const count = w * h;
-		const out = new Float32Array(count * 4);
-		let bp = 0;
-		for (let i = 0; i < count; i++) {
-			const o = i * 4;
-			out[o] = channels >= 1 ? dv.getFloat32(bp, true) : 0;
-			if (channels >= 1) bp += 4;
-			out[o + 1] = channels >= 2 ? dv.getFloat32(bp, true) : 0;
-			if (channels >= 2) bp += 4;
-			out[o + 2] = channels >= 3 ? dv.getFloat32(bp, true) : 0;
-			if (channels >= 3) bp += 4;
-			out[o + 3] = channels >= 4 ? dv.getFloat32(bp, true) : 1;
-			if (channels >= 4) bp += 4;
+		const out = allocFloats(count * 4, scratchSlot);
+		const base = raw instanceof Uint8Array ? raw.byteOffset : 0;
+		if (channels >= 1 && channels <= 4 && (base & 3) === 0) {
+			unpackToRGBA(new Float32Array(raw instanceof Uint8Array ? raw.buffer : raw, base, neededFloats), out, count, channels);
+		} else {
+			const dv = raw instanceof Uint8Array ? new DataView(raw.buffer, raw.byteOffset, (input as ByteArray).length) : new DataView(raw, 0, (input as ByteArray).length);
+			let bp = 0;
+			for (let i = 0; i < count; i++) {
+				const o = i * 4;
+				out[o] = channels >= 1 ? dv.getFloat32(bp, true) : 0;
+				if (channels >= 1) bp += 4;
+				out[o + 1] = channels >= 2 ? dv.getFloat32(bp, true) : 0;
+				if (channels >= 2) bp += 4;
+				out[o + 2] = channels >= 3 ? dv.getFloat32(bp, true) : 0;
+				if (channels >= 3) bp += 4;
+				out[o + 3] = channels >= 4 ? dv.getFloat32(bp, true) : 1;
+				if (channels >= 4) bp += 4;
+			}
 		}
 		return { width: w, height: h, channels, data: out, isFloat: true };
 	}
@@ -164,7 +178,8 @@ export function snapshotParams(sec: SecurityDomain, data: ShaderData, program: P
 export function snapshotShader(
 	sec: SecurityDomain,
 	shader: Shader | null,
-	overrideInput0?: PBJSampler | null
+	overrideInput0?: PBJSampler | null,
+	reuseBuffers: boolean = false
 ): PBJJobSnapshot {
 	if (!shader || !shader.data || !shader.data._program) {
 		sec.throwError('ArgumentError', PBJErrors.FragmentMissing);
@@ -182,10 +197,185 @@ export function snapshotShader(
 		}
 		const prop = data.axGetPublicProperty(tex.name);
 		const si = sec.flash.display.ShaderInput.axIsType(prop) ? (prop as ShaderInput) : null;
-		samplers[tex.index] = shaderInputToSampler(sec, tex.name, tex.channels, si);
+		samplers[tex.index] = shaderInputToSampler(sec, tex.name, tex.channels, si, reuseBuffers ? tex.index : -1);
 	}
 
 	return { program, params, samplers };
+}
+
+let _jitTmp: Float32Array = null;
+
+function jitTmp(len: number): Float32Array {
+	if (!_jitTmp || _jitTmp.length !== len) _jitTmp = new Float32Array(len);
+	return _jitTmp;
+}
+
+function byteArrayFloats(ba: ByteArray, len: number): Float32Array | null {
+	const raw: any = (ba as any)._buffer;
+	if (raw instanceof Uint8Array) {
+		return (raw.byteOffset & 3) === 0 ? new Float32Array(raw.buffer, raw.byteOffset, len) : null;
+	}
+	return new Float32Array(raw, 0, len);
+}
+
+// Backend timing for one kernel at one size.
+interface PBJChoice {
+	pixels: number;
+	glRuns: number;
+	jitRuns: number;
+	glTime: number;
+	jitTime: number;
+	epoch: number;
+}
+
+const PROBE_RUNS = 8;
+// Bumped when a kernel moves to JS, since the GPU stall it absorbed may shift to another job.
+let _epoch = 0;
+let _timed: PBJChoice = null;
+let _timedJit: boolean = false;
+let _timedStart: number = 0;
+
+function getChoice(program: PBJProgram, pixels: number): PBJChoice {
+	const holder = program as PBJProgram & { _choice?: PBJChoice };
+	let c = holder._choice;
+	if (!c || c.pixels !== pixels) {
+		c = holder._choice = { pixels, glRuns: 0, jitRuns: 0, glTime: Infinity, jitTime: Infinity, epoch: _epoch };
+	}
+	return c;
+}
+
+// Start timing a probe run; endJitProbe() records it.
+function startProbe(c: PBJChoice, jit: boolean): void {
+	_timed = c;
+	_timedJit = jit;
+	_timedStart = performance.now();
+}
+
+export function endJitProbe(): void {
+	const c = _timed;
+	if (!c) return;
+	_timed = null;
+	const t = performance.now() - _timedStart;
+	// Skip the first runs while shaders compile and the JIT warms up.
+	if (_timedJit) {
+		if (c.jitRuns++ >= 3 && t < c.jitTime) c.jitTime = t;
+	} else if (c.glRuns++ >= 3 && t < c.glTime) {
+		c.glTime = t;
+	}
+	if (c.glRuns === PROBE_RUNS && c.jitRuns === PROBE_RUNS) {
+		if (c.jitTime < c.glTime) _epoch++;
+		c.epoch = _epoch;
+	}
+}
+
+// Pick the compiled JS kernel when it beats WebGL for this job.
+// Repeated jobs are timed on both backends, then the faster one is kept.
+function pickJit(program: PBJProgram, w: number, h: number, probe: boolean): PBJJitKernel | null {
+	if (probe) _timed = null;
+	if (w <= 0 || h <= 0) return null;
+	if (!Settings.ENABLE_PIXELBENDER_WEBGL) return getPBJJit(program);
+	const budget = Settings.PIXELBENDER_JIT_BUDGET;
+	if (!(budget > 0)) return null;
+	const pixels = w * h;
+	const c = getChoice(program, pixels);
+	if (probe && c.epoch !== _epoch && c.glRuns === PROBE_RUNS && c.jitRuns === PROBE_RUNS && c.jitTime >= c.glTime) {
+		c.epoch = _epoch;
+		c.glRuns = 3;
+		c.glTime = Infinity;
+	}
+	if (c.glRuns < PROBE_RUNS) {
+		if (probe) startProbe(c, false);
+		return null;
+	}
+	const kernel = getPBJJit(program);
+	if (!kernel || pixels * kernel.cost > budget) return null;
+	if (c.jitRuns < PROBE_RUNS) {
+		if (!probe) return null;
+		startProbe(c, true);
+		return kernel;
+	}
+	return c.jitTime < c.glTime ? kernel : null;
+}
+
+// Run a float ShaderJob directly on its Vector/ByteArray data with compiled JS.
+// Returns false to leave the job (and any input errors) to the regular path.
+export function runJitJob(sec: SecurityDomain, shader: Shader, target: any, w: number, h: number): boolean {
+	const kernel = pickJit(shader.data._program, w, h, true);
+	if (!kernel) return false;
+	if (runDirect(sec, shader.data, kernel, target, w, h)) {
+		endJitProbe();
+		return true;
+	}
+	_timed = null;
+	return false;
+}
+
+function runDirect(sec: SecurityDomain, data: ShaderData, kernel: PBJJitKernel, target: any, w: number, h: number): boolean {
+	const program = data._program;
+
+	const len = w * h * (pbjTypeComponentCount(program.outParam.type) || 4);
+	const isVec = sec.Float64Vector.axIsType(target);
+	if (isVec ? (target.fixed && target.length < len) : (target.length < len * 4)) return false;
+
+	const inputs: PBJJitInput[] = [];
+	let alias = false;
+	for (let i = 0; i < program.textures.length; i++) {
+		const tex = program.textures[i];
+		const si = data.axGetPublicProperty(tex.name);
+		if (!sec.flash.display.ShaderInput.axIsType(si) || !si.input) return false;
+		const iw = si.width | 0;
+		const ih = si.height | 0;
+		const input = si.input;
+		const n = iw * ih * tex.channels;
+		if (iw <= 0 || ih <= 0) return false;
+		let view: Float64Array | Float32Array;
+		if (sec.Float64Vector.axIsType(input)) {
+			if (input.length < n) return false;
+			view = input._view();
+		} else if (sec.flash.utils.ByteArray.axIsType(input)) {
+			if (input.length < n * 4) return false;
+			view = byteArrayFloats(input, n);
+			if (!view) return false;
+		} else {
+			return false;
+		}
+		if (input === target) alias = true;
+		inputs[tex.index] = { data: view, width: iw, height: ih };
+	}
+	const params = snapshotParams(sec, data, program);
+	let out: Float64Array | Float32Array;
+	if (isVec) {
+		if (target.length < len) target.length = len;
+		out = target._view();
+	} else {
+		out = byteArrayFloats(target, len);
+	}
+	if (alias || !out) {
+		const tmp = jitTmp(len);
+		runPBJJit(program, kernel, params, inputs, w, h, tmp);
+		if (out) out.set(tmp);
+		else writeOutputToTarget(sec, target, tmp, program, w, h);
+	} else {
+		runPBJJit(program, kernel, params, inputs, w, h, out);
+	}
+	return true;
+}
+
+// Same choice as runJitJob but from a snapshot; the result is only valid until the next call.
+export function evaluateJitSnapshot(snap: PBJJobSnapshot, w: number, h: number): Float32Array | null {
+	const program = snap.program;
+	const kernel = pickJit(program, w, h, false);
+	if (!kernel) return null;
+	const inputs: PBJJitInput[] = [];
+	for (let i = 0; i < program.textures.length; i++) {
+		const idx = program.textures[i].index;
+		const s = snap.samplers[idx];
+		if (!s) return null;
+		inputs[idx] = { data: s.data, width: s.width, height: s.height, rgba: true };
+	}
+	const out = jitTmp(w * h * (pbjTypeComponentCount(program.outParam.type) || 4));
+	runPBJJit(program, kernel, snap.params, inputs, w, h, out);
+	return out;
 }
 
 function clamp01(v: number): number {
@@ -339,10 +529,7 @@ export function writeOutputToTarget(
 		if (vec.length < len) {
 			vec.length = len;
 		}
-		const view = vec._view();
-		for (let i = 0; i < len; i++) {
-			view[i] = outBuf[i];
-		}
+		vec._view().set(outBuf);
 		return;
 	}
 
@@ -353,6 +540,11 @@ export function writeOutputToTarget(
 			ba.length = neededBytes;
 		}
 		const raw: any = (ba as any)._buffer;
+		const base = raw instanceof Uint8Array ? raw.byteOffset : 0;
+		if ((base & 3) === 0) {
+			new Float32Array(raw instanceof Uint8Array ? raw.buffer : raw, base, outBuf.length).set(outBuf);
+			return;
+		}
 		const dv = raw instanceof Uint8Array ? new DataView(raw.buffer, raw.byteOffset, ba.length) : new DataView(raw, 0, ba.length);
 		for (let i = 0; i < outBuf.length; i++) {
 			dv.setFloat32(i * 4, outBuf[i], true);

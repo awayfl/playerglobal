@@ -175,7 +175,10 @@ export class MouseEvent extends Event {
 			return Number.NaN;
 		}
 
-		return (<DisplayObject> this.target).stage.mouseX;
+		// target may have been removed from the stage by an earlier listener
+		const stage = (<DisplayObject> this.target)?.stage ||
+			(<SecurityDomain> this.sec).flash.display.DisplayObject.axClass._activeStage;
+		return stage.mouseX;
 	}
 
 	public get stageY(): Number {
@@ -183,7 +186,9 @@ export class MouseEvent extends Event {
 			return Number.NaN;
 		}
 
-		return (<DisplayObject> this.target).stage.mouseY;
+		const stage = (<DisplayObject> this.target)?.stage ||
+			(<SecurityDomain> this.sec).flash.display.DisplayObject.axClass._activeStage;
+		return stage.mouseY;
 	}
 
 	get movementX(): number {
