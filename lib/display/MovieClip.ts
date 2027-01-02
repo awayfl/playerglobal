@@ -108,7 +108,9 @@ export class MovieClip extends Sprite implements IMovieClipAdapter {
 	}
 
 	protected createAdaptee(): AwayDisplayObject {
-		const adaptee = AwayMovieClip.getNewMovieClip(new Timeline(this.sec.player.factory));
+		const timeline = new Timeline(this.sec.player.factory);
+		(<any> timeline)._createdFromScript = true;
+		const adaptee = AwayMovieClip.getNewMovieClip(timeline);
 		adaptee.reset();
 		//console.log("createAdaptee AwayMovieClip");
 		//FrameScriptManager.execute_queue();
@@ -282,8 +284,9 @@ export class MovieClip extends Sprite implements IMovieClipAdapter {
 	 * the total number of frames in all scenes in the movie clip.
 	 */
 	public get totalFrames(): number {
-		// A MovieClip created from script has an empty timeline, but one frame in Flash Player
-		return (<AwayMovieClip> this._adaptee).numFrames || 1;
+		const adaptee = <AwayMovieClip> this._adaptee;
+		// Script-created MovieClips report one frame in Flash Player; empty SWF sprites report zero
+		return adaptee.numFrames || ((<any> adaptee.timeline)._createdFromScript ? 1 : 0);
 	}
 
 	/**
