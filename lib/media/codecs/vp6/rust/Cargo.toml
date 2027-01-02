@@ -1,0 +1,19 @@
+[package]
+name = "vp6-wasm"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+nihav_core = { path = "vendor/nihav-core" }
+nihav_duck = { path = "vendor/nihav-duck" }
+
+[profile.release]
+opt-level = "z"
+lto = true
+panic = "abort"
+codegen-units = 1
+strip = true
