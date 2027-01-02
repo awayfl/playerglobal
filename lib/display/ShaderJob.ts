@@ -8,6 +8,9 @@ import { pbjTypeComponentCount } from './pixelbender/PBJParser';
 import {
 	PBJErrors,
 	PBJJobSnapshot,
+	endJitProbe,
+	evaluateJitSnapshot,
+	runJitJob,
 	snapshotShader,
 	validateTarget,
 	writeOutputToTarget,
@@ -45,7 +48,7 @@ function runShaderJob(
 		return;
 	}
 
-	const glOut = evaluatePBJWebGLFloat(snap.program, evalOpts);
+	const glOut = evaluateJitSnapshot(snap, w, h) || evaluatePBJWebGLFloat(snap.program, evalOpts, true);
 	if (glOut !== null) {
 		writeOutputToTarget(sec, target, glOut, snap.program, w, h);
 		return;
@@ -120,7 +123,13 @@ export class ShaderJob extends EventDispatcher {
 			snapshotShader(sec, this._shader);
 		}
 		validateTarget(sec, target);
-		const snap: PBJJobSnapshot = snapshotShader(sec, this._shader);
+		const probe = waitForCompletion && !sec.flash.display.BitmapData.axIsType(target);
+		if (probe && runJitJob(sec, this._shader, target, this._width | 0, this._height | 0)) {
+			this._cancelled = false;
+			this._progress = 1;
+			return;
+		}
+		const snap: PBJJobSnapshot = snapshotShader(sec, this._shader, undefined, !!waitForCompletion);
 
 		let w = this._width | 0;
 		let h = this._height | 0;
@@ -134,6 +143,7 @@ export class ShaderJob extends EventDispatcher {
 
 		if (waitForCompletion) {
 			runShaderJob(sec, target, snap, w, h);
+			if (probe) endJitProbe();
 			this._progress = 1;
 			return;
 		}

@@ -4,6 +4,12 @@ import { notImplemented } from '@awayfl/swf-loader';
 import { IME } from './IME';
 import { ASObject } from '@awayfl/avm2';
 
+// JS heap size where the browser exposes it, otherwise 0.
+function usedMemory(): number {
+	const mem = typeof performance !== 'undefined' ? (<any> performance).memory : null;
+	return mem ? mem.usedJSHeapSize : 0;
+}
+
 /**
  * The System class contains properties related to local settings and operations.
  * Among these are <ph class="- topic/ph ">
@@ -73,8 +79,7 @@ export class System extends ASObject {
 	 * larger values.
 	 */
 	public static get totalMemory (): number {
-		notImplemented('public flash.system.System::totalMemory');
-		return 0;
+		return Math.min(usedMemory(), 0xFFFFFFFF);
 	}
 
 	/**
@@ -89,8 +94,7 @@ export class System extends ASObject {
 	 * an application.
 	 */
 	public static get totalMemoryNumber (): number {
-		notImplemented('public flash.system.System::totalMemoryNumber');
-		return 0;
+		return usedMemory();
 	}
 
 	/**

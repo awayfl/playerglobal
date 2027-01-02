@@ -1,6 +1,7 @@
 // Dedicated offscreen WebGL runner for Pixel Bender (ShaderJob, ShaderFilter, GraphicsShaderFill).
 import { Settings } from '../../Settings';
-import { PBJEvalOptions } from './PBJEvaluator';
+import { PBJEvalOptions, PBJSampler } from './PBJEvaluator';
+import { packFromRGBA } from './PBJConvert';
 import { PBJProgram, PBJType, pbjTypeComponentCount } from './PBJParser';
 import { buildParamUniforms, PBJGLSLResult, transpilePBJToGLSL } from './PBJToGLSL';
 
@@ -43,6 +44,16 @@ interface CachedGLProgram {
 	uTexInvSize: (WebGLUniformLocation | null)[];
 }
 
+function createTex(gl: WebGLRenderingContext): WebGLTexture {
+	const tex = gl.createTexture();
+	gl.bindTexture(gl.TEXTURE_2D, tex);
+	gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+	gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+	gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+	gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+	return tex;
+}
+
 class PBJWebGLRunner {
 	private _initialized: boolean = false;
 	private _available: boolean = false;
@@ -67,6 +78,11 @@ class PBJWebGLRunner {
 	private _rtFloatH: number = 0;
 
 	private _inputTextures: (WebGLTexture | null)[] = [];
+	private _inputW: number[] = [];
+	private _inputH: number[] = [];
+	private _attached: WebGLTexture | null = null;
+	private _readF32: Float32Array = null;
+	private _readU8: Uint8Array = null;
 	private _programCache: CachedGLProgram[] = [];
 	private static readonly MAX_CACHED_PROGRAMS = 64;
 
@@ -134,6 +150,15 @@ class PBJWebGLRunner {
 		this._canFloatTex = isWebGL2 || !!gl.getExtension('OES_texture_float');
 		this._canFloatRT = this._probeFloatRenderTarget(gl, isWebGL2);
 
+		// Fixed state for this private context.
+		gl.disable(gl.BLEND);
+		gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, 0);
+		gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, 0);
+		gl.bindBuffer(gl.ARRAY_BUFFER, this._quadVBO);
+		gl.enableVertexAttribArray(0);
+		gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+		gl.bindFramebuffer(gl.FRAMEBUFFER, this._fbo);
+
 		this._available = true;
 		return true;
 	}
@@ -151,6 +176,9 @@ class PBJWebGLRunner {
 		this._rtFloatW = 0;
 		this._rtFloatH = 0;
 		this._inputTextures.length = 0;
+		this._inputW.length = 0;
+		this._inputH.length = 0;
+		this._attached = null;
 		this._programCache.length = 0;
 	}
 
@@ -270,12 +298,14 @@ class PBJWebGLRunner {
 		const uTexInvSize: (WebGLUniformLocation | null)[] = [];
 
 		if (glProgram && glsl) {
+			gl.useProgram(glProgram);
 			for (let i = 0; i < program.params.length; i++) {
 				uParams[i] = gl.getUniformLocation(glProgram, 'uP' + program.params[i].index);
 			}
 			for (let i = 0; i < glsl.textures.length; i++) {
 				const idx = glsl.textures[i];
 				uTex[i] = gl.getUniformLocation(glProgram, 'uTex' + idx);
+				if (uTex[i]) gl.uniform1i(uTex[i], i);
 				uTexRect[i] = gl.getUniformLocation(glProgram, 'uTexRect' + idx);
 				uTexInvSize[i] = gl.getUniformLocation(glProgram, 'uTexInvSize' + idx);
 			}
@@ -368,11 +398,11 @@ class PBJWebGLRunner {
 		const gl = this._gl!;
 		const rt = this._ensureRenderTarget(width, height, isFloatTarget);
 		if (!rt) return false;
-
-		gl.bindFramebuffer(gl.FRAMEBUFFER, this._fbo);
-		gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, rt, 0);
+		if (this._attached !== rt) {
+			gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, rt, 0);
+			this._attached = rt;
+		}
 		gl.viewport(0, 0, width, height);
-		gl.disable(gl.BLEND);
 		gl.useProgram(entry.glProgram);
 
 		// Coordinate uniforms.
@@ -426,8 +456,6 @@ class PBJWebGLRunner {
 		}
 
 		// Upload and bind input textures.
-		gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, 0);
-		gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, 0);
 		for (let i = 0; i < texIndices.length; i++) {
 			const s = opts.samplers[texIndices[i]];
 			if (!s || s.width <= 0 || s.height <= 0) {
@@ -435,46 +463,58 @@ class PBJWebGLRunner {
 				if (entry.uTexInvSize[i]) gl.uniform2f(entry.uTexInvSize[i], 1, 1);
 				continue;
 			}
-			let glTex = this._inputTextures[i] || null;
-			if (!glTex) {
-				glTex = gl.createTexture();
-				this._inputTextures[i] = glTex;
-			}
 			gl.activeTexture(gl.TEXTURE0 + i);
-			gl.bindTexture(gl.TEXTURE_2D, glTex);
-			gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
-			gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
-			gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-			gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-
-			if (this._canFloatTex) {
-				const internalFmt = this._isWebGL2 ? (<WebGL2RenderingContext> gl).RGBA32F : gl.RGBA;
-				gl.texImage2D(gl.TEXTURE_2D, 0, internalFmt, s.width, s.height, 0, gl.RGBA, gl.FLOAT, s.data);
-			} else {
-				const count = s.width * s.height * 4;
-				const u8 = new Uint8Array(count);
-				const d = s.data;
-				for (let k = 0; k < count; k++) {
-					const val = d[k];
-					u8[k] = val <= 0 ? 0 : (val >= 1 ? 255 : Math.round(val * 255));
-				}
-				gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, s.width, s.height, 0, gl.RGBA, gl.UNSIGNED_BYTE, u8);
-			}
-
-			if (entry.uTex[i]) gl.uniform1i(entry.uTex[i], i);
+			this._upload(i, s);
 			if (entry.uTexRect[i]) gl.uniform4f(entry.uTexRect[i], 0, 0, s.width, s.height);
 			if (entry.uTexInvSize[i]) gl.uniform2f(entry.uTexInvSize[i], 1 / s.width, 1 / s.height);
 		}
 		gl.activeTexture(gl.TEXTURE0);
 
-		gl.bindBuffer(gl.ARRAY_BUFFER, this._quadVBO);
-		gl.enableVertexAttribArray(0);
-		gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
 		gl.drawArrays(gl.TRIANGLES, 0, 6);
-
 		return true;
 	}
 
+	// Upload into the texture for unit i, reusing its storage when the size matches.
+	private _upload(i: number, s: PBJSampler): void {
+		const gl = this._gl!;
+		let glTex = this._inputTextures[i] || null;
+		if (!glTex) {
+			glTex = this._inputTextures[i] = createTex(gl);
+		} else {
+			gl.bindTexture(gl.TEXTURE_2D, glTex);
+		}
+
+		let data: Float32Array | Uint8Array = s.data;
+		let type: number = gl.FLOAT;
+		let internalFmt: number = this._isWebGL2 ? (<WebGL2RenderingContext> gl).RGBA32F : gl.RGBA;
+		if (!this._canFloatTex) {
+			const count = s.width * s.height * 4;
+			const u8 = new Uint8Array(count);
+			const d = s.data;
+			for (let k = 0; k < count; k++) {
+				const val = d[k];
+				u8[k] = val <= 0 ? 0 : (val >= 1 ? 255 : Math.round(val * 255));
+			}
+			data = u8;
+			type = gl.UNSIGNED_BYTE;
+			internalFmt = gl.RGBA;
+		}
+
+		if (this._inputW[i] === s.width && this._inputH[i] === s.height) {
+			gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, s.width, s.height, gl.RGBA, type, data);
+		} else {
+			gl.texImage2D(gl.TEXTURE_2D, 0, internalFmt, s.width, s.height, 0, gl.RGBA, type, data);
+			this._inputW[i] = s.width;
+			this._inputH[i] = s.height;
+		}
+	}
+
+	private _floatScratch(len: number): Float32Array {
+		if (!this._readF32 || this._readF32.length < len) this._readF32 = new Float32Array(len);
+		return this._readF32;
+	}
+
+	// The returned buffer is reused by the next call.
 	public evaluateRGBA8(program: PBJProgram, opts: PBJEvalOptions): Uint8Array | null {
 		if (!Settings.ENABLE_PIXELBENDER_WEBGL) return null;
 		const width = opts.width | 0;
@@ -483,13 +523,14 @@ class PBJWebGLRunner {
 		if (!this._draw(program, opts, false)) return null;
 
 		const gl = this._gl!;
-		const out = new Uint8Array(width * height * 4);
-		gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, out);
-		gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-		return out;
+		const len = width * height * 4;
+		if (!this._readU8 || this._readU8.length !== len) this._readU8 = new Uint8Array(len);
+		gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, this._readU8);
+		return this._readU8;
 	}
 
-	public evaluateFloat(program: PBJProgram, opts: PBJEvalOptions): Float32Array | null {
+	// With reuse set, the returned buffer may be overwritten by the next call.
+	public evaluateFloat(program: PBJProgram, opts: PBJEvalOptions, reuse: boolean = false): Float32Array | null {
 		if (!Settings.ENABLE_PIXELBENDER_WEBGL) return null;
 		const width = opts.width | 0;
 		const height = opts.height | 0;
@@ -498,22 +539,22 @@ class PBJWebGLRunner {
 		if (!this._draw(program, opts, true)) return null;
 
 		const gl = this._gl!;
-		const rgba = new Float32Array(width * height * 4);
-		gl.readPixels(0, 0, width, height, gl.RGBA, gl.FLOAT, rgba);
-		gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-
-		if (outChannels === 4) {
-			return rgba;
-		}
 		const count = width * height;
-		const packed = new Float32Array(count * outChannels);
-		let dp = 0;
-		for (let i = 0; i < count; i++) {
-			const sp = i * 4;
-			for (let c = 0; c < outChannels; c++) {
-				packed[dp++] = rgba[sp + c];
-			}
+		if (reuse && outChannels <= 4) {
+			const buf = this._floatScratch(count * 4);
+			gl.readPixels(0, 0, width, height, gl.RGBA, gl.FLOAT, buf);
+			if (outChannels < 4) packFromRGBA(buf, 0, buf, count, outChannels);
+			return buf.subarray(0, count * outChannels);
 		}
+		if (outChannels === 4) {
+			const out = new Float32Array(count * 4);
+			gl.readPixels(0, 0, width, height, gl.RGBA, gl.FLOAT, out);
+			return out;
+		}
+		const rgba = this._floatScratch(count * 4);
+		gl.readPixels(0, 0, width, height, gl.RGBA, gl.FLOAT, rgba);
+		const packed = new Float32Array(count * outChannels);
+		packFromRGBA(rgba, 0, packed, count, outChannels);
 		return packed;
 	}
 }
@@ -524,6 +565,6 @@ export function evaluatePBJWebGLRGBA8(program: PBJProgram, opts: PBJEvalOptions)
 	return _runner.evaluateRGBA8(program, opts);
 }
 
-export function evaluatePBJWebGLFloat(program: PBJProgram, opts: PBJEvalOptions): Float32Array | null {
-	return _runner.evaluateFloat(program, opts);
+export function evaluatePBJWebGLFloat(program: PBJProgram, opts: PBJEvalOptions, reuse: boolean = false): Float32Array | null {
+	return _runner.evaluateFloat(program, opts, reuse);
 }

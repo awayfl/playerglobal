@@ -2,11 +2,12 @@
 import { EventDispatcher } from '../events/EventDispatcher';
 import { Event } from '../events/Event';
 import { IOErrorEvent } from '../events/IOErrorEvent';
+import { ProgressEvent } from '../events/ProgressEvent';
 import { URLRequest } from '../net/URLRequest';
 import { SoundLoaderContext } from './SoundLoaderContext';
 import { SoundChannel } from './SoundChannel';
 import { SoundTransform } from './SoundTransform';
-import { ByteArray } from '../utils/ByteArray';
+import { ByteArray, Errors, Multiname, NamespaceType } from '@awayfl/avm2';
 import { ID3Info } from './ID3Info';
 import {
 	AssetLibrary,
@@ -14,14 +15,23 @@ import {
 	WaveAudio,
 	WaveAudioParser,
 	URLRequest as URLRequestAway,
-	AssetEvent,
 	LoaderEvent,
 	URLLoaderEvent,
-	IAsset,
 	IAudioChannel
 } from '@awayjs/core';
 
 import { SecurityDomain } from '../SecurityDomain';
+import { MIX_RATE, SoundData } from './audio/SoundData';
+import { ID3_FIELDS, parseID3 } from './audio/ID3Parser';
+
+const SAMPLE_DATA = 'sampleData';
+// once an app uses extract(), embedded sounds are decoded ahead of time
+let extractUsed = false;
+
+function viewOf(bytes: ByteArray): DataView {
+	const raw = bytes.getBytes();
+	return new DataView(raw.buffer, raw.byteOffset, raw.byteLength);
+}
 
 /**
  * Dispatched when data is received as a load operation progresses.
@@ -91,40 +101,21 @@ import { SecurityDomain } from '../SecurityDomain';
 
 export class Sound extends EventDispatcher {
 	private _adaptee: WaveAudio;
+	private _data: SoundData;
 	private _url: string;
+	private _loadUrl: string;
 	private _loading: boolean;
-	private _playAfterLoad: boolean;
-	private _pendingPlayCommand: IPendingPlayCommand;
-	private _bytesLoaded: number;
+	private _pending: IPendingPlayCommand[];
+	private _id3: ID3Info;
+	private _extractPos: number;
+	private _loadId: number;
 
-	/**
-	 * Creates a new Sound object. If you pass a valid URLRequest object to the
-	 * Sound constructor, the constructor automatically calls the load() function
-	 * for the Sound object.
-	 * If you do not pass a valid URLRequest object to the Sound constructor,
-	 * you must call the load() function for the Sound object yourself,
-	 * or the stream will not load.
-	 *
-	 *   Once load() is called on a Sound object, you can't later load
-	 * a different sound file into that Sound object. To load a different sound file,
-	 * create a new Sound object.
-	 *
-	 *   In Flash Player 10 and later and AIR 1.5 and later, instead of using load(),
-	 * you can use the sampleData event handler to load sound dynamically into the Sound object.
-	 * @param	stream	The URL that points to an external MP3 file.
-	 * @param	context	An optional SoundLoader context object, which can define the buffer time
-	 *   (the minimum number of milliseconds of MP3 data to hold in the Sound object's
-	 *   buffer) and can specify whether the application should check for a cross-domain
-	 *   policy file prior to loading the sound.
-	 * @langversion	3.0
-	 * @playerversion	Flash 9
-	 * @playerversion	Lite 4
-	 * @refpath
-	 */
 	constructor (stream: URLRequest = null, context: SoundLoaderContext = null) {
 		super();
-		this._bytesLoaded = 0;
-		this._onAssetCompleteDelegate = (event: AssetEvent) => this.onAssetComplete(event);
+		this._url = null;
+		this._pending = [];
+		this._extractPos = 0;
+		this._loadId = 0;
 		this._onLoaderCompleteDelegate = (event: LoaderEvent) => this.onLoaderComplete(event);
 		this._onLoadErrorDelegate = (event: URLLoaderEvent) => this.onLoadError(event);
 		if (stream) {
@@ -132,58 +123,112 @@ export class Sound extends EventDispatcher {
 		}
 	}
 
-	private loadWaveAudio(stream: URLRequest) {
-		this._url = stream.url;
-		this._loading = true;
-		AssetLibrary.removeEventListener(AssetEvent.ASSET_COMPLETE, this._onAssetCompleteDelegate);
-		AssetLibrary.removeEventListener(LoaderEvent.LOADER_COMPLETE, this._onLoaderCompleteDelegate);
-		AssetLibrary.removeEventListener(URLLoaderEvent.LOAD_ERROR, this._onLoadErrorDelegate);
-		AssetLibrary.addEventListener(AssetEvent.ASSET_COMPLETE, this._onAssetCompleteDelegate);
-		AssetLibrary.addEventListener(LoaderEvent.LOADER_COMPLETE, this._onLoaderCompleteDelegate);
-		AssetLibrary.addEventListener(URLLoaderEvent.LOAD_ERROR, this._onLoadErrorDelegate);
-		AssetLibrary.load(new URLRequestAway(this._url), new LoaderContext(), this._url, new WaveAudioParser());
+	private _dispatch(type: string): void {
+		this.dispatchEvent(new (<SecurityDomain> this.sec).flash.events.Event(type));
 	}
 
-	private _onAssetCompleteDelegate: (event: AssetEvent) => void;
+	private _dispatchProgress(): void {
+		if (!this.hasEventListener(ProgressEvent.PROGRESS))
+			return;
+		const size = this.bytesTotal;
+		this.dispatchEvent(new (<SecurityDomain> this.sec).flash.events.ProgressEvent(
+			ProgressEvent.PROGRESS, false, false, size, size));
+	}
 
-	private onAssetComplete(event: AssetEvent): void {
-		const asset: IAsset = event.asset;
-		if (asset.isAsset(WaveAudio)) {
-			this._adaptee = <WaveAudio>asset;
-			this._loading = false;
-			if (this._pendingPlayCommand) {
-				this.play(this._pendingPlayCommand.startTime / 1000,
-					this._pendingPlayCommand.loops,
-					this._pendingPlayCommand.sndTransform);
-				this._playAfterLoad = false;
-			}
-			this._pendingPlayCommand = null;
-		}
+	private _removeListeners(): void {
+		AssetLibrary.removeEventListener(LoaderEvent.LOADER_COMPLETE, this._onLoaderCompleteDelegate);
+		AssetLibrary.removeEventListener(URLLoaderEvent.LOAD_ERROR, this._onLoadErrorDelegate);
+	}
+
+	private loadWaveAudio(stream: URLRequest) {
+		this._url = stream.url;
+		this._loadUrl = this._url.replace(/\\/g, '/');
+		this._loading = true;
+		const id = ++this._loadId;
+		this._removeListeners();
+		AssetLibrary.addEventListener(LoaderEvent.LOADER_COMPLETE, this._onLoaderCompleteDelegate);
+		AssetLibrary.addEventListener(URLLoaderEvent.LOAD_ERROR, this._onLoadErrorDelegate);
+		setTimeout(() => {
+			if (id == this._loadId && this._loading && this.hasEventListener(Event.OPEN))
+				this._dispatch(Event.OPEN);
+		}, 0);
+		AssetLibrary.load(new URLRequestAway(this._url), new LoaderContext(), this._url, new WaveAudioParser());
 	}
 
 	private _onLoaderCompleteDelegate: (event: LoaderEvent) => void;
 
 	private onLoaderComplete(event: LoaderEvent): void {
-		if (event.url != this._url) {
+		if (event.url != this._loadUrl) {
 			return;
 		}
+		this._removeListeners();
+		const asset = event.content;
+		if (!asset || !asset.isAsset(WaveAudio)) {
+			this._failLoad();
+			return;
+		}
+		const id = this._loadId;
+		const data = SoundData.fromAsset(<WaveAudio> asset);
+		// decode first so length and extract() work in the complete handler
+		data.decode(() => {
+			if (id != this._loadId)
+				return;
+			this._loading = false;
+			this._setAsset(<WaveAudio> asset);
+			this._dispatchProgress();
+			if (this._readID3())
+				this._dispatch(Event.ID3);
+			this._startPending();
+			this._dispatch(Event.COMPLETE);
+		});
+	}
+
+	private _startPending(): void {
+		const pending = this._pending;
+		this._pending = [];
+		for (let i = 0; i < pending.length; i++) {
+			const p = pending[i];
+			if (!p.sndChannel.cancelled)
+				this._start(p.sndChannel, p.startTime, p.loops, p.sndChannel.pendingTransform);
+		}
+	}
+
+	private _failLoad(): void {
 		this._loading = false;
-		this._bytesLoaded = 1000;
-		AssetLibrary.removeEventListener(AssetEvent.ASSET_COMPLETE, this._onAssetCompleteDelegate);
-		AssetLibrary.removeEventListener(LoaderEvent.LOADER_COMPLETE, this._onLoaderCompleteDelegate);
-		AssetLibrary.removeEventListener(URLLoaderEvent.LOAD_ERROR, this._onLoadErrorDelegate);
-		this.dispatchEvent(new (<SecurityDomain> this.sec).flash.events.Event(Event.COMPLETE));
+		this._pending = [];
+		if (!this.hasEventListener(IOErrorEvent.IO_ERROR))
+			return;
+		this.dispatchEvent(new (<SecurityDomain> this.sec).flash.events.IOErrorEvent(
+			IOErrorEvent.IO_ERROR, false, false, 'Error #2032: Stream Error. URL: ' + this._url, 2032));
 	}
 
 	private _onLoadErrorDelegate: (event: URLLoaderEvent) => void;
 
 	private onLoadError(event: URLLoaderEvent): void {
-		AssetLibrary.removeEventListener(AssetEvent.ASSET_COMPLETE, this._onAssetCompleteDelegate);
-		AssetLibrary.removeEventListener(LoaderEvent.LOADER_COMPLETE, this._onLoaderCompleteDelegate);
-		AssetLibrary.removeEventListener(URLLoaderEvent.LOAD_ERROR, this._onLoadErrorDelegate);
+		if (event.urlLoader && event.urlLoader.url && event.urlLoader.url != this._loadUrl)
+			return;
+		this._removeListeners();
 		console.log('load error in Sound', event);
-		this._loading = false;
-		this.dispatchEvent(new (<SecurityDomain> this.sec).flash.events.IOErrorEvent(IOErrorEvent.ERROR));
+		this._failLoad();
+	}
+
+	private _setAsset(asset: WaveAudio): void {
+		this._adaptee = asset;
+		this._data = asset ? SoundData.fromAsset(asset) : null;
+		this._extractPos = 0;
+	}
+
+	private _readID3(): boolean {
+		const tags = parseID3(this._data.bytes);
+		if (!tags)
+			return false;
+		const info: any = this.id3;
+		for (const key in tags) {
+			info.axSetPublicProperty(key, tags[key]);
+			if (ID3_FIELDS[key])
+				info[ID3_FIELDS[key]] = tags[key];
+		}
+		return true;
 	}
 
 	public get adaptee(): WaveAudio {
@@ -191,331 +236,205 @@ export class Sound extends EventDispatcher {
 	}
 
 	public set adaptee(adaptee: WaveAudio) {
-		this._adaptee = adaptee;
+		this._setAsset(adaptee);
+		if (extractUsed && this._data)
+			this._data.decode();
 	}
 
-	/**
-	 * Returns the currently available number of bytes in this sound object. This property is
-	 * usually useful only for externally loaded files.
-	 * @langversion	3.0
-	 * @playerversion	Flash 9
-	 * @playerversion	Lite 4
-	 * @refpath
-	 */
 	public get bytesLoaded (): number {
-		return this._bytesLoaded;
+		return this._data ? this._data.size : 0;
 	}
 
-	/**
-	 * Returns the total number of bytes in this sound object.
-	 * @langversion	3.0
-	 * @playerversion	Flash 9
-	 * @playerversion	Lite 4
-	 * @refpath
-	 */
 	public get bytesTotal (): number {
-		return 1000;
+		return this._data ? this._data.size : 0;
 	}
 
-	/**
-	 * Provides access to the metadata that is part of an MP3 file.
-	 *
-	 *   MP3 sound files can contain ID3 tags, which provide metadata about the
-	 * file. If an MP3 sound that you load using the Sound.load()
-	 * method contains ID3 tags, you can query these properties. Only ID3 tags
-	 * that use the UTF-8 character set are supported.Flash Player 9 and later and AIR support
-	 * ID3 2.0 tags,
-	 * specifically 2.3 and 2.4. The following tables list the standard ID3 2.0 tags
-	 * and the type of content the tags represent. The Sound.id3 property provides
-	 * access to these tags through the format
-	 * my_sound.id3.COMM, my_sound.id3.TIME, and so on. The first
-	 * table describes tags that can be accessed either through the ID3 2.0 property name or
-	 * the ActionScript property name. The second table describes ID3 tags that are supported but do not have
-	 * predefined properties in ActionScript. ID3 2.0 tagCorresponding
-	 * The following table describes ID3 tags that are supported but do not have
-	 * predefined properties in the Sound class. You access them by calling
-	 * mySound.id3.TFLT, mySound.id3.TIME, and so on. NOTE: None of
-	 * these tags are supported in Flash Lite 4.
-	 * that are in the same security sandbox as the sound file. For files in other sandboxes, there
-	 * are security checks.When you load the sound, using the load() method of the Sound class, you can
-	 * specify a context parameter, which is a SoundLoaderContext object. If you set the
-	 * checkPolicyFile  property of the SoundLoaderContext object to true, Flash Player
-	 * checks for a URL policy file on the server from which the sound is loaded. If a
-	 * policy file exists and permits access from the domain of the loading SWF file, then the file is allowed
-	 * to access the id3 property of the Sound object; otherwise it is not.However,
-	 * in Adobe AIR, content in the application security sandbox (content
-	 * installed with the AIR application) are not restricted by these security limitations.
-	 * For more information related to security, see the Flash Player Developer Center Topic:
-	 * Security.
-	 * @langversion	3.0
-	 * @playerversion	Flash 9
-	 * @playerversion	Lite 4
-	 */
 	public get id3 (): ID3Info {
-		console.log('id3 not implemented yet in flash/Sound');
-		return null;
+		if (!this._id3)
+			this._id3 = new (<SecurityDomain> this.sec).flash.media.ID3Info();
+		return this._id3;
 	}
 
-	/**
-	 * Returns the buffering state of external MP3 files. If the value is true,
-	 * any playback is
-	 * currently suspended while the object waits for more data.
-	 * @langversion	3.0
-	 * @playerversion	Flash 9
-	 * @playerversion	Lite 4
-	 * @refpath
-	 */
 	public get isBuffering (): boolean {
-		console.log('isBuffering not implemented yet in flash/Sound');
-		return false;
+		return !!this._loading;
 	}
 
-	/**
-	 * Indicates if the Sound.url property has been
-	 * truncated. When the isURLInaccessible value is true the
-	 * Sound.url value is only the domain of the final URL from which the sound loaded.
-	 * For example, the property is truncated if the sound is loaded from http://www.adobe.com/assets/hello.mp3,
-	 * and the Sound.url property has the value http://www.adobe.com.
-	 * The isURLInaccessible value is true only when all of the following are also true:
-	 *
-	 *   An HTTP redirect occurred while loading the sound file.
-	 * The SWF file calling Sound.load() is from a different domain than
-	 * the sound file's final URL.The SWF file calling Sound.load() does not have permission to access
-	 * the sound file.  Permission is granted to access the sound file the same way permission is granted
-	 * for the Sound.id3 property: establish a policy file and use the SoundLoaderContext.checkPolicyFile
-	 * property.Note: The isURLInaccessible property was added for Flash Player 10.1 and AIR 2.0.
-	 * However, this property is made available to SWF files of all versions when the
-	 * Flash runtime supports it. So, using some authoring tools in "strict mode" causes a compilation error.
-	 * To work around the error use the indirect syntax mySound["isURLInaccessible"],
-	 * or disable strict mode. If you are using Flash Professional CS5
-	 * or Flex SDK 4.1, you can use and compile this API for runtimes released
-	 * before Flash Player 10.1 and AIR 2.For application
-	 * content in AIR, the value of this property is always false.
-	 * @langversion	3.0
-	 * @playerversion	Flash 10.1
-	 * @playerversion	AIR 2
-	 */
 	public get isURLInaccessible (): boolean {
-		console.log('isURLInaccessible not implemented yet in flash/Sound');
 		return false;
 	}
 
-	/**
-	 * The length of the current sound in milliseconds.
-	 * @langversion	3.0
-	 * @playerversion	Flash 9
-	 * @playerversion	Lite 4
-	 */
 	public get length (): number {
-		if (!this._adaptee)
-			return;
-		return this._adaptee.duration * 1000;
+		if (!this._data)
+			return 0;
+		if (!this._data.duration) {
+			this._data.syncCache();
+			if (!this._data.duration)
+				return (this._adaptee.duration || 0) * 1000;
+		}
+		return this._data.duration * 1000;
 	}
 
-	/**
-	 * The URL from which this sound was loaded. This property is applicable only to Sound
-	 * objects that were loaded using the Sound.load() method. For
-	 * Sound objects that are associated with a sound asset from a SWF file's library, the
-	 * value of the url property is null.
-	 *
-	 *   When you first call Sound.load(), the url property
-	 * initially has a value of null, because the final URL is not yet known.
-	 * The url property will have a non-null value as soon as an
-	 * open event is dispatched from the Sound object.The url property contains the final,
-	 * absolute URL from which a sound was
-	 * loaded. The value of url is usually the same as the value passed to the
-	 * stream parameter of Sound.load().
-	 * However, if you passed a relative URL to Sound.load()
-	 * the value of the url property represents the absolute URL.
-	 * Additionally, if the original URL request is redirected by an HTTP server, the value
-	 * of the url property reflects the final URL from which the sound file was actually
-	 * downloaded.  This reporting of an absolute, final URL is equivalent to the behavior of
-	 * LoaderInfo.url.In some cases, the value of the url property is truncated; see the
-	 * isURLInaccessible property for details.
-	 * @langversion	3.0
-	 * @playerversion	Flash 9
-	 * @playerversion	Lite 4
-	 */
 	public get url (): string {
 		return this._url;
 	}
 
-	/**
-	 * Closes the stream, causing any download of data to cease.
-	 * No data may be read from the stream after the close()
-	 * method is called.
-	 * @langversion	3.0
-	 * @playerversion	Flash 9
-	 * @playerversion	Lite 4
-	 * @refpath
-	 * @throws	IOError The stream could not be closed, or
-	 *   the stream was not open.
-	 */
 	public close () {
-		console.log('close not implemented yet in flash/Sound');
+		if (!this._loading)
+			return;
+		this._loadId++;
+		this._loading = false;
+		this._pending = [];
+		this._removeListeners();
 	}
 
-	/**
-	 * Extracts raw sound data from a Sound object.
-	 *
-	 *   This method is designed to be used when you are working
-	 * with dynamically generated audio, using a function you assign
-	 * to the sampleData event for a different Sound object.
-	 * That is, you can use this method to extract sound data from a Sound object.
-	 * Then you can write the data to the byte array that another Sound object is using
-	 * to stream dynamic audio.The audio data is placed in the target byte
-	 * array starting from the current position of the byte array.
-	 * The audio data is always exposed as 44100 Hz Stereo. The sample type is a 32-bit floating-point value,
-	 * which can be converted to a Number using ByteArray.readFloat().
-	 * @param	target	A ByteArray object in which the extracted sound samples are placed.
-	 * @param	length	The number of sound samples to extract.
-	 *   A sample contains both the left and right channels — that is, two 32-bit floating-point values.
-	 * @param	startPosition	The sample at which extraction begins.
-	 *   If you don't specify a value, the first call to Sound.extract() starts at the beginning
-	 *   of the sound; subsequent calls without a value for startPosition
-	 *   progress sequentially through the file.
-	 * @return	The number of samples written to the ByteArray specified in the target parameter.
-	 * @langversion	3.0
-	 * @playerversion	Flash 10
-	 * @playerversion	AIR 1.5
-	 * @refpath
-	 */
 	public extract (target: ByteArray, length: number, startPosition: number = -1): number {
-		console.log('extract not implemented yet in flash/Sound');
-		return 0;
+		if (!target)
+			this.sec.throwError('TypeError', Errors.NullPointerError, 'target');
+		extractUsed = true;
+		const data = this._data;
+		if (!data)
+			return 0;
+		if (!data.syncCache()) {
+			data.decode();
+			return 0;
+		}
+		if (startPosition >= 0)
+			this._extractPos = Math.floor(startPosition);
+		const total = Math.floor(data.frames * MIX_RATE / data.rate);
+		const count = Math.min(Math.floor(length) || 0, total - this._extractPos);
+		if (count <= 0)
+			return 0;
+		const out = new Uint8Array(count * 8);
+		const view = new DataView(out.buffer);
+		const little = target.endian == 'littleEndian';
+		for (let i = 0; i < count; i++) {
+			const f = this._extractPos + i;
+			view.setFloat32(i * 8, data.sample(data.left, f), little);
+			view.setFloat32(i * 8 + 4, data.sample(data.right, f), little);
+		}
+		target.writeRawBytes(out);
+		this._extractPos += count;
+		return count;
 	}
 
-	/**
-	 * Initiates loading of an external MP3 file from the specified URL. If you provide
-	 * a valid URLRequest object to the Sound constructor, the constructor calls
-	 * Sound.load() for you. You only need to call Sound.load()
-	 * yourself if you
-	 * don't pass a valid URLRequest object to the Sound constructor or you pass a null
-	 * value.
-	 *
-	 *   Once load() is called on a Sound object, you can't later load
-	 * a different sound file into that Sound object. To load a different sound file,
-	 * create a new Sound object.When using this method, consider the following security model:Calling Sound.load()
-	 * is not allowed if the calling file is in the
-	 * local-with-file-system sandbox and the sound is in a network sandbox.
-	 * Access from the local-trusted or local-with-networking sandbox requires permission
-	 * from a website through a URL policy file.You cannot connect to commonly reserved ports.
-	 * For a complete list of blocked ports, see "Restricting Networking APIs" in the
-	 * ActionScript 3.0 Developer's Guide.You can prevent a SWF file from using this method by setting the
-	 * allowNetworking parameter of the object and embed
-	 * tags in the HTML page that contains the SWF content. In Flash Player 10 and later,
-	 * if you use a multipart Content-Type (for example "multipart/form-data")
-	 * that contains an upload (indicated by a "filename" parameter
-	 * in a "content-disposition" header within the POST body),
-	 * the POST operation is subject to the security rules applied to uploads:
-	 * The POST operation must be performed in response to a user-initiated action
-	 * such as a mouse click or key press.If the POST operation is cross-domain
-	 * (the POST target is not on the same server as the SWF file
-	 * that is sending the POST request),
-	 * the target server must provide a URL policy file that permits cross-domain access.
-	 * Also, for any multipart Content-Type, the syntax must be valid (according to the RFC2046 standards).
-	 * If the syntax appears to be invalid, the POST operation is subject to the security rules applied to uploads.
-	 * In Adobe AIR, content in the application security sandbox (content
-	 * installed with the AIR application) are not restricted by these security limitations.For more
-	 * information related to security, see the Flash Player Developer Center Topic:
-	 * Security.
-	 * @param	stream	A URL that points to an external MP3 file.
-	 * @param	context	An optional SoundLoader context object, which can define the buffer time
-	 *   (the minimum number of milliseconds of MP3 data to hold in the Sound object's
-	 *   buffer) and can specify whether the application should check for a cross-domain
-	 *   policy file prior to loading the sound.
-	 * @langversion	3.0
-	 * @playerversion	Flash 9
-	 * @playerversion	Lite 4
-	 * @refpath
-	 * @throws	IOError A network error caused the load to fail.
-	 * @throws	SecurityError Local untrusted files may not communicate with
-	 *   the Internet. You can work around this by reclassifying this file
-	 *   as local-with-networking or trusted.
-	 * @throws	SecurityError You cannot connect to commonly reserved ports.
-	 *   For a complete list of blocked ports, see "Restricting Networking APIs" in the
-	 *   ActionScript 3.0 Developer's Guide.
-	 * @throws	IOError The digest property of the stream object is not
-	 *   null. You should only set the digest property of a URLRequest object
-	 *   when calling the URLLoader.load() method when loading a SWZ file (an Adobe
-	 *   platform component).
-	 */
 	public load (stream: URLRequest, context: SoundLoaderContext = null) {
-		this.loadWaveAudio(stream);
+		if (stream)
+			this.loadWaveAudio(stream);
 	}
 
-	public loadCompressedDataFromByteArray (_bytes: ByteArray, _bytesLength: number) {
-		console.log('loadCompressedDataFromByteArray not implemented yet in flash/Sound');
+	public loadCompressedDataFromByteArray (bytes: ByteArray, bytesLength: number) {
+		if (!bytes)
+			this.sec.throwError('TypeError', Errors.NullPointerError, 'bytes');
+		if (this._adaptee || this._loading)
+			return;
+		bytesLength = bytesLength >>> 0;
+		if (bytesLength > bytes.bytesAvailable)
+			this.sec.throwError('ArgumentError', Errors.ArgumentSizeError);
+		const pos = bytes.position;
+		const copy = bytes.getBytes().slice(pos, pos + bytesLength);
+		bytes.position = pos + bytesLength;
+		this._setAsset(SoundData.fromBytes(copy));
+		this._data.decode();
+		this._dispatchProgress();
+		if (this._readID3())
+			this._dispatch(Event.ID3);
 	}
 
 	public loadPCMFromByteArray (
-		_bytes: ByteArray,
-		_samples: number,
-		_format: string = 'float',
-		_stereo: boolean = true,
-		_sampleRate: number = 44100) {
-		console.log('loadPCMFromByteArray not implemented yet in flash/Sound');
+		bytes: ByteArray,
+		samples: number,
+		format: string = 'float',
+		stereo: boolean = true,
+		sampleRate: number = 44100) {
+		if (!bytes)
+			this.sec.throwError('TypeError', Errors.NullPointerError, 'bytes');
+		if (this._adaptee || this._loading)
+			return;
+		if (format != 'float' && format != 'short')
+			this.sec.throwError('ArgumentError', Errors.ParamTypeError, '', '');
+		samples = samples >>> 0;
+		const isFloat = format == 'float';
+		const width = isFloat ? 4 : 2;
+		const stride = width * (stereo ? 2 : 1);
+		if (samples * stride > bytes.bytesAvailable)
+			this.sec.throwError('Error', Errors.EOFError);
+		if (!(sampleRate > 0))
+			sampleRate = MIX_RATE;
+
+		const view = viewOf(bytes);
+		const little = bytes.endian == 'littleEndian';
+		const left = new Float32Array(samples);
+		const right = stereo ? new Float32Array(samples) : left;
+		let pos = bytes.position;
+		for (let i = 0; i < samples; i++, pos += stride) {
+			if (isFloat) {
+				left[i] = view.getFloat32(pos, little);
+				if (stereo)
+					right[i] = view.getFloat32(pos + 4, little);
+			} else {
+				left[i] = view.getInt16(pos, little) / 32768;
+				if (stereo)
+					right[i] = view.getInt16(pos + 2, little) / 32768;
+			}
+		}
+		bytes.position = pos;
+		// Flash reports the 16 bit size
+		this._setAsset(SoundData.fromPCM(left, right, sampleRate, samples * (stereo ? 4 : 2)));
 	}
 
-	/**
-	 * Generates a new SoundChannel object to play back the sound. This method
-	 * returns a SoundChannel object, which you access to stop the sound and to monitor volume.
-	 * (To control the volume, panning, and balance, access the SoundTransform object assigned
-	 * to the sound channel.)
-	 * @param	startTime	The initial position in milliseconds at which playback should
-	 *   start.
-	 * @param	loops	Defines the number of times a sound loops back to the startTime value
-	 *   before the sound channel stops playback.
-	 * @param	sndTransform	The initial SoundTransform object assigned to the sound channel.
-	 * @return	A SoundChannel object, which you use to control the sound.
-	 *   This method returns null if you have no sound card
-	 *   or if you run out of available sound channels. The maximum number of
-	 *   sound channels available at once is 32.
-	 * @langversion	3.0
-	 * @playerversion	Flash 9
-	 * @playerversion	Lite 4
-	 * @refpath
-	 */
 	public play (startTime: number = 0, loops: number = 0, sndTransform: SoundTransform = null): SoundChannel {
+		const channel: SoundChannel = new (<SecurityDomain> this.sec).flash.media.SoundChannel();
 		if (!this.adaptee && !this._loading) {
+			if (this.hasEventListener(SAMPLE_DATA)) {
+				this._playStream(channel, sndTransform);
+				return channel;
+			}
 			console.warn('[Sound#play]: no adaptee exists!');
 
 			// return empty SoundChannel to prevent crash when adaptee is not exist
-			return new (<SecurityDomain> this.sec).flash.media.SoundChannel();
+			return channel;
 		}
 
 		if (!this.adaptee && this._loading) {
-			this._pendingPlayCommand = {
-				startTime: startTime,
-				loops: loops,
-				sndTransform: sndTransform,
-				sndChannel: new (<SecurityDomain> this.sec).flash.media.SoundChannel()
-			};
-
-			return this._pendingPlayCommand.sndChannel;
+			channel.initPending(sndTransform, startTime);
+			this._pending.push({ startTime: startTime, loops: loops, sndChannel: channel });
+			return channel;
 		}
 
+		this._start(channel, startTime, loops, sndTransform);
+		return channel;
+	}
+
+	private _start(channel: SoundChannel, startTime: number, loops: number, sndTransform: SoundTransform): void {
 		startTime = (isNaN(startTime) || startTime < 0) ? 0 : Math.floor(startTime);
 		loops = isNaN(loops) ? 0 : loops < 1 ? 1 : Math.floor(loops);
 
-		const channel: IAudioChannel =  <any> this._adaptee.play(startTime / 1000, loops);
+		const audio: IAudioChannel = <any> this._adaptee.play(startTime / 1000, loops);
 
-		if (!channel) {
+		if (!audio) {
 			console.debug('[Sound] Sound channel missed, channel pool overflow for:', this._adaptee.id);
 		}
 
-		const newSoundChannel: SoundChannel = this._pendingPlayCommand ?
-			this._pendingPlayCommand.sndChannel :
-			new (<SecurityDomain> this.sec).flash.media.SoundChannel();
+		channel.init(audio, sndTransform, this._data);
+	}
 
-		sndTransform = sndTransform || new (<SecurityDomain> this.sec).flash.media.SoundTransform();
-
-		newSoundChannel.init(
-			channel,
-			sndTransform
-		);
-
-		return newSoundChannel;
+	private _playStream(channel: SoundChannel, sndTransform: SoundTransform): void {
+		const cls: any = this.sec.system.getClass(
+			Multiname.FromFQNString('flash.events.SampleDataEvent', NamespaceType.Public));
+		const buffer: ByteArray = new (<SecurityDomain> this.sec).flash.utils.ByteArray();
+		channel.initStream((position: number) => {
+			buffer.position = 0;
+			const event: any = cls.axConstruct([SAMPLE_DATA, false, false, position, buffer]);
+			this.dispatchEvent(event);
+			const data: ByteArray = event.axGetPublicProperty('data') || buffer;
+			const count = data.position >> 2;
+			const view = viewOf(data);
+			const little = data.endian == 'littleEndian';
+			const samples = new Float32Array(count);
+			for (let i = 0; i < count; i++)
+				samples[i] = view.getFloat32(i * 4, little);
+			return samples;
+		}, sndTransform);
 	}
 
 	/* internal */ stopAll (): void {
@@ -527,6 +446,5 @@ export class Sound extends EventDispatcher {
 interface IPendingPlayCommand {
 	startTime: number,
 	loops: number,
-	sndTransform: SoundTransform,
 	sndChannel: SoundChannel
 }
