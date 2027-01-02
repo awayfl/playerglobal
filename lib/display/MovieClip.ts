@@ -282,7 +282,8 @@ export class MovieClip extends Sprite implements IMovieClipAdapter {
 	 * the total number of frames in all scenes in the movie clip.
 	 */
 	public get totalFrames(): number {
-		return (<AwayMovieClip> this._adaptee).numFrames;
+		// A MovieClip created from script has an empty timeline, but one frame in Flash Player
+		return (<AwayMovieClip> this._adaptee).numFrames || 1;
 	}
 
 	/**
