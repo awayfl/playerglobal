@@ -34,7 +34,7 @@ import { LineScaleMode } from '@awayjs/renderer';
 import { CapsStyle } from './CapsStyle';
 import { JointStyle } from './JointStyle';
 import { Sprite } from './Sprite';
-import { pendingShaderFills } from './ShaderFillFlush';
+import { pendingShaderFills, installShaderFillPickingHook } from './ShaderFillFlush';
 import { IGraphicsData } from './IGraphicsData';
 
 interface ShaderFillCmd {
@@ -307,6 +307,7 @@ export class Graphics extends ASObject implements IAssetAdapter {
 		if (st.flushScheduled)
 			return;
 		st.flushScheduled = true;
+		installShaderFillPickingHook();
 		pendingShaderFills.push(this);
 		Promise.resolve().then(() => {
 			if (!st.flushScheduled)
