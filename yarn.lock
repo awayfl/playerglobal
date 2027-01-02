@@ -14,10 +14,10 @@
   dependencies:
     xregexp "^4.4.0"
 
-"@awayfl/swf-loader@^0.4.0":
-  version "0.4.139"
-  resolved "https://registry.yarnpkg.com/@awayfl/swf-loader/-/swf-loader-0.4.139.tgz#0f43a2e77613752e34e0617179622b100ee7e184"
-  integrity sha512-fxNB+GoTEWszVMs2ih8/n0HVrZ1yJjrc9iVA5P2aygqnMiXN1OkmlGUrTMlNfpGZGovYad7jHB7dRWDQz3WByQ==
+"@awayfl/swf-loader@^0.4.143":
+  version "0.4.143"
+  resolved "https://registry.yarnpkg.com/@awayfl/swf-loader/-/swf-loader-0.4.143.tgz#159d373ef8914ac2d635e7aa36afef4bcdd5e68d"
+  integrity sha512-R1E4o51qZKMJoFka3TDR9/40hHxznawXttTA1Z4WHrCMQ2+IZIK8pCMBithWuTuR1DZzyDDbA5GoNJIVAvWgDQ==
 
 "@awayjs/core@^0.9.0":
   version "0.9.66"
