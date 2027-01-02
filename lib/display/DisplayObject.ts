@@ -19,6 +19,7 @@ import { AVMStage } from '@awayfl/swf-loader';
 import { FilterBuilder } from '../filters/FilterBuilder';
 import { BitmapFilter } from '../filters/BitmapFilter';
 import { ShaderFilter, ShaderFilterSnapshot } from '../filters/ShaderFilter';
+import { flushPendingShaderFills } from './ShaderFillFlush';
 
 type gASArray<T> = ASArray & {value: T };
 const _v = new AwayPoint();
@@ -1481,6 +1482,8 @@ export class DisplayObject extends EventDispatcher implements IDisplayObjectAdap
 	 */
 	protected getBoundsInternal(targetCoordinateSpace: DisplayObject = null, strokeFlag: boolean = false): Box | null {
 
+		flushPendingShaderFills();
+
 		if	(!targetCoordinateSpace)
 			targetCoordinateSpace = this;
 
@@ -1561,6 +1564,7 @@ export class DisplayObject extends EventDispatcher implements IDisplayObjectAdap
 	 * @return	true if the bounding boxes of the displayobjects intersect; false if not.
 	 */
 	public hitTestObject(obj: DisplayObject): boolean {
+		flushPendingShaderFills();
 
 		return PickGroup.getPool(AVMStage.instance().view)
 			.getBoundsPicker(this.node)
@@ -1582,6 +1586,7 @@ export class DisplayObject extends EventDispatcher implements IDisplayObjectAdap
 	 *   false otherwise.
 	 */
 	public hitTestPoint(x: number, y: number, shapeFlag: boolean = false): boolean {
+		flushPendingShaderFills();
 		return PickGroup.getPool(AVMStage.instance().view)
 			.getBoundsPicker(this.node)
 			.hitTestPoint(x, y, shapeFlag);

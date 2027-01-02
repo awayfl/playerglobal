@@ -34,6 +34,7 @@ import { LineScaleMode } from '@awayjs/renderer';
 import { CapsStyle } from './CapsStyle';
 import { JointStyle } from './JointStyle';
 import { Sprite } from './Sprite';
+import { pendingShaderFills } from './ShaderFillFlush';
 import { IGraphicsData } from './IGraphicsData';
 
 interface ShaderFillCmd {
@@ -290,16 +291,30 @@ export class Graphics extends ASObject implements IAssetAdapter {
 
 	public _flushOpenShaderFill(): void {
 		const st = this._shaderState();
-		if (st)
+		if (st) {
+			// Drop the scheduled bake so later commands are tracked as pending again.
+			if (st.flushScheduled) {
+				st.flushScheduled = false;
+				const i = pendingShaderFills.indexOf(this);
+				if (i >= 0)
+					pendingShaderFills.splice(i, 1);
+			}
 			this._bakeShaderFill(st, false);
+		}
 	}
 
 	private _scheduleShaderFlush(st: ShaderFillState): void {
 		if (st.flushScheduled)
 			return;
 		st.flushScheduled = true;
+		pendingShaderFills.push(this);
 		Promise.resolve().then(() => {
+			if (!st.flushScheduled)
+				return;
 			st.flushScheduled = false;
+			const i = pendingShaderFills.indexOf(this);
+			if (i >= 0)
+				pendingShaderFills.splice(i, 1);
 			if (this._shaderState() === st)
 				this._bakeShaderFill(st, false);
 		});
@@ -494,6 +509,8 @@ export class Graphics extends ASObject implements IAssetAdapter {
 	public lineStyle(thickness: number, color: number /*uint*/ = 0, alpha: number = 1,
 		pixelHinting: boolean = false, scaleMode: string = 'normal', caps: string = null,
 		joints: string = null, miterLimit: number = 3): void {
+		// Bake before the stroke style changes, so it doesn't outline the baked bitmap.
+		this._flushOpenShaderFill();
 		this.adaptee.lineStyle(
 			thickness, color, alpha, pixelHinting,
 			Graphics._lineScaleModes[scaleMode] ?? LineScaleMode.NORMAL,
@@ -505,6 +522,8 @@ export class Graphics extends ASObject implements IAssetAdapter {
 	public lineGradientStyle(type: string, colors: ASArray, alphas: ASArray, ratios: ASArray,
 		matrix: Matrix = null, spreadMethod: string = 'pad',
 		interpolationMethod: string = 'rgb', focalPointRatio: number = 0): void {
+		// Bake before the stroke style changes, so it doesn't outline the baked bitmap.
+		this._flushOpenShaderFill();
 		this.adaptee.lineGradientStyle(
 			<any>type, colors.value, alphas.value, ratios.value,
 			matrix?.adaptee, spreadMethod, interpolationMethod, focalPointRatio);
@@ -512,6 +531,8 @@ export class Graphics extends ASObject implements IAssetAdapter {
 
 	public lineBitmapStyle(bitmap: BitmapData, matrix: Matrix = null,
 		repeat: boolean = true, smooth: boolean = false): void {
+		// Bake before the stroke style changes, so it doesn't outline the baked bitmap.
+		this._flushOpenShaderFill();
 		this.adaptee.lineBitmapStyle(bitmap.adaptee, matrix?.adaptee, repeat, smooth);
 	}
 
