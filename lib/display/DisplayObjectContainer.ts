@@ -18,6 +18,7 @@ import { Point } from '../geom/Point';
 import { SecurityDomain } from '../SecurityDomain';
 import { StaticEvents } from '../events/StaticEvents';
 import { AVMStage } from '@awayfl/swf-loader';
+import { flushPendingShaderFills } from './ShaderFillFlush';
 
 export class DisplayObjectContainer extends InteractiveObject {
 
@@ -469,6 +470,7 @@ export class DisplayObjectContainer extends InteractiveObject {
 	 * @playerversion	Lite 4
 	 */
 	public getObjectsUnderPoint(point: Point): DisplayObject[] {
+		flushPendingShaderFills();
 
 		const raycastPicker = PickGroup.getPool(AVMStage.instance().view).getRaycastPicker(AVMStage.instance().getNode(this.adaptee));
 

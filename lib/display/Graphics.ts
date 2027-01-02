@@ -34,6 +34,7 @@ import { LineScaleMode } from '@awayjs/renderer';
 import { CapsStyle } from './CapsStyle';
 import { JointStyle } from './JointStyle';
 import { Sprite } from './Sprite';
+import { pendingShaderFills, installShaderFillPickingHook } from './ShaderFillFlush';
 import { IGraphicsData } from './IGraphicsData';
 
 interface ShaderFillCmd {
@@ -66,7 +67,11 @@ interface ShaderFillState {
 	winding: string;
 	bakedCount: number;
 	backup: AwayGraphics | null;
+	flushScheduled: boolean;
 }
+
+let _coverCanvas: HTMLCanvasElement | null = null;
+let _coverCtx: CanvasRenderingContext2D | null = null;
 
 function shaderCmd(t: string, x: number = 0, y: number = 0, cx: number = 0, cy: number = 0, cx2: number = 0, cy2: number = 0, r: number = 0, r2: number = 0): ShaderFillCmd {
 	return { t, x, y, cx, cy, cx2, cy2, r, r2 };
@@ -261,7 +266,8 @@ export class Graphics extends ASObject implements IAssetAdapter {
 			minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity,
 			winding: 'evenOdd',
 			bakedCount: -1,
-			backup: null
+			backup: null,
+			flushScheduled: false
 		};
 		if (matrix) {
 			const m = matrix.adaptee;
@@ -285,8 +291,34 @@ export class Graphics extends ASObject implements IAssetAdapter {
 
 	public _flushOpenShaderFill(): void {
 		const st = this._shaderState();
-		if (st)
+		if (st) {
+			// Drop the scheduled bake so later commands are tracked as pending again.
+			if (st.flushScheduled) {
+				st.flushScheduled = false;
+				const i = pendingShaderFills.indexOf(this);
+				if (i >= 0)
+					pendingShaderFills.splice(i, 1);
+			}
 			this._bakeShaderFill(st, false);
+		}
+	}
+
+	private _scheduleShaderFlush(st: ShaderFillState): void {
+		if (st.flushScheduled)
+			return;
+		st.flushScheduled = true;
+		installShaderFillPickingHook();
+		pendingShaderFills.push(this);
+		Promise.resolve().then(() => {
+			if (!st.flushScheduled)
+				return;
+			st.flushScheduled = false;
+			const i = pendingShaderFills.indexOf(this);
+			if (i >= 0)
+				pendingShaderFills.splice(i, 1);
+			if (this._shaderState() === st)
+				this._bakeShaderFill(st, false);
+		});
 	}
 
 	private _finishShaderFill(): boolean {
@@ -363,22 +395,10 @@ export class Graphics extends ASObject implements IAssetAdapter {
 		};
 		const rgba = evaluatePBJWebGLRGBA8(snap.program, evalOpts);
 		if (rgba !== null) {
-			writeRGBA8ToBitmapData(rgba, channels, w, h, bmp, 0, 0);
+			writeRGBA8ToBitmapData(rgba, channels, w, h, bmp, 0, 0, cover);
 		} else {
 			const out = evaluatePBJ(snap.program, evalOpts);
-			writeOutputToBitmapData(out, channels, w, h, bmp, 0, 0);
-		}
-		for (let y = 0; y < h; y++) {
-			for (let x = 0; x < w; x++) {
-				const c = cover[y * w + x];
-				if (c === 0) {
-					bmp.setPixel32(x, y, 0);
-				} else if (c < 255) {
-					const px = bmp.getPixel32(x, y) >>> 0;
-					const a = Math.round(((px >>> 24) & 0xff) * c / 255);
-					bmp.setPixel32(x, y, ((a << 24) | (px & 0x00ffffff)) >>> 0);
-				}
-			}
+			writeOutputToBitmapData(out, channels, w, h, bmp, 0, 0, cover);
 		}
 
 		const m = new sec.flash.geom.Matrix(1, 0, 0, 1, bx, by);
@@ -394,12 +414,17 @@ export class Graphics extends ASObject implements IAssetAdapter {
 	private _shaderCoverage(st: ShaderFillState, bx: number, by: number, w: number, h: number): Uint8ClampedArray | null {
 		if (typeof document === 'undefined')
 			return null;
-		const canvas = document.createElement('canvas');
-		canvas.width = w;
-		canvas.height = h;
-		const ctx = canvas.getContext('2d');
+		if (!_coverCanvas) {
+			_coverCanvas = document.createElement('canvas');
+			_coverCtx = _coverCanvas.getContext('2d', { willReadFrequently: true });
+		}
+		const ctx = _coverCtx;
 		if (!ctx)
 			return null;
+		if (_coverCanvas.width < w) _coverCanvas.width = w;
+		if (_coverCanvas.height < h) _coverCanvas.height = h;
+		ctx.setTransform(1, 0, 0, 1, 0, 0);
+		ctx.clearRect(0, 0, w, h);
 		ctx.translate(-bx, -by);
 		ctx.beginPath();
 		for (let i = 0; i < st.cmds.length; i++) {
@@ -485,6 +510,8 @@ export class Graphics extends ASObject implements IAssetAdapter {
 	public lineStyle(thickness: number, color: number /*uint*/ = 0, alpha: number = 1,
 		pixelHinting: boolean = false, scaleMode: string = 'normal', caps: string = null,
 		joints: string = null, miterLimit: number = 3): void {
+		// Bake before the stroke style changes, so it doesn't outline the baked bitmap.
+		this._flushOpenShaderFill();
 		this.adaptee.lineStyle(
 			thickness, color, alpha, pixelHinting,
 			Graphics._lineScaleModes[scaleMode] ?? LineScaleMode.NORMAL,
@@ -496,6 +523,8 @@ export class Graphics extends ASObject implements IAssetAdapter {
 	public lineGradientStyle(type: string, colors: ASArray, alphas: ASArray, ratios: ASArray,
 		matrix: Matrix = null, spreadMethod: string = 'pad',
 		interpolationMethod: string = 'rgb', focalPointRatio: number = 0): void {
+		// Bake before the stroke style changes, so it doesn't outline the baked bitmap.
+		this._flushOpenShaderFill();
 		this.adaptee.lineGradientStyle(
 			<any>type, colors.value, alphas.value, ratios.value,
 			matrix?.adaptee, spreadMethod, interpolationMethod, focalPointRatio);
@@ -503,6 +532,8 @@ export class Graphics extends ASObject implements IAssetAdapter {
 
 	public lineBitmapStyle(bitmap: BitmapData, matrix: Matrix = null,
 		repeat: boolean = true, smooth: boolean = false): void {
+		// Bake before the stroke style changes, so it doesn't outline the baked bitmap.
+		this._flushOpenShaderFill();
 		this.adaptee.lineBitmapStyle(bitmap.adaptee, matrix?.adaptee, repeat, smooth);
 	}
 
@@ -516,7 +547,7 @@ export class Graphics extends ASObject implements IAssetAdapter {
 			st.cmds.push(shaderCmd('L', x, y));
 			this._notePoint(st, x, y);
 			this._notePoint(st, x + width, y + height);
-			this._flushOpenShaderFill();
+			this._scheduleShaderFlush(st);
 			return;
 		}
 		this.adaptee.drawRect(x, y, width, height);
@@ -533,7 +564,7 @@ export class Graphics extends ASObject implements IAssetAdapter {
 			st.cmds.push(shaderCmd('D', x, y, width, height, rx, ry));
 			this._notePoint(st, x, y);
 			this._notePoint(st, x + width, y + height);
-			this._flushOpenShaderFill();
+			this._scheduleShaderFlush(st);
 			return;
 		}
 		this.adaptee.drawRoundRect(x, y, width, height, ellipseWidth, ellipseHeight);
@@ -550,7 +581,7 @@ export class Graphics extends ASObject implements IAssetAdapter {
 			st.cmds.push(shaderCmd('R', x, y, width, height, topRightRadius, bottomLeftRadius, topLeftRadius, bottomRightRadius));
 			this._notePoint(st, x, y);
 			this._notePoint(st, x + width, y + height);
-			this._flushOpenShaderFill();
+			this._scheduleShaderFlush(st);
 			return;
 		}
 		this.adaptee.drawRoundRectComplex(
@@ -564,7 +595,7 @@ export class Graphics extends ASObject implements IAssetAdapter {
 			st.cmds.push(shaderCmd('A', x, y, 0, 0, 0, 0, radius));
 			this._notePoint(st, x - radius, y - radius);
 			this._notePoint(st, x + radius, y + radius);
-			this._flushOpenShaderFill();
+			this._scheduleShaderFlush(st);
 			return;
 		}
 		this.adaptee.drawCircle(x, y, radius);
@@ -580,7 +611,7 @@ export class Graphics extends ASObject implements IAssetAdapter {
 			st.cmds.push(shaderCmd('E', x, y, width, height));
 			this._notePoint(st, x, y);
 			this._notePoint(st, x + width, y + height);
-			this._flushOpenShaderFill();
+			this._scheduleShaderFlush(st);
 			return;
 		}
 		this.adaptee.drawEllipse(x, y, width, height);
@@ -591,7 +622,7 @@ export class Graphics extends ASObject implements IAssetAdapter {
 		if (st) {
 			st.cmds.push(shaderCmd('M', x, y));
 			this._notePoint(st, x, y);
-			this._flushOpenShaderFill();
+			this._scheduleShaderFlush(st);
 			return;
 		}
 		this.adaptee.moveTo(x, y);
@@ -602,7 +633,7 @@ export class Graphics extends ASObject implements IAssetAdapter {
 		if (st) {
 			st.cmds.push(shaderCmd('L', x, y));
 			this._notePoint(st, x, y);
-			this._flushOpenShaderFill();
+			this._scheduleShaderFlush(st);
 			return;
 		}
 		this.adaptee.lineTo(x, y);
@@ -614,7 +645,7 @@ export class Graphics extends ASObject implements IAssetAdapter {
 			st.cmds.push(shaderCmd('Q', anchorX, anchorY, controlX, controlY));
 			this._notePoint(st, controlX, controlY);
 			this._notePoint(st, anchorX, anchorY);
-			this._flushOpenShaderFill();
+			this._scheduleShaderFlush(st);
 			return;
 		}
 		this.adaptee.curveTo(controlX, controlY, anchorX, anchorY);
@@ -628,13 +659,15 @@ export class Graphics extends ASObject implements IAssetAdapter {
 			this._notePoint(st, controlX1, controlY1);
 			this._notePoint(st, controlX2, controlY2);
 			this._notePoint(st, anchorX, anchorY);
-			this._flushOpenShaderFill();
+			this._scheduleShaderFlush(st);
 			return;
 		}
 		this.adaptee.cubicCurveTo(controlX1, controlY1, controlX2, controlY2, anchorX, anchorY);
 	}
 
 	public copyFrom(sourceGraphics: Graphics): void {
+		this._finishShaderFill();
+		sourceGraphics._flushOpenShaderFill();
 		this.adaptee.copyFrom(sourceGraphics.adaptee);
 	}
 
@@ -683,7 +716,7 @@ export class Graphics extends ASObject implements IAssetAdapter {
 					this._notePoint(st, x, y);
 				}
 			}
-			this._flushOpenShaderFill();
+			this._scheduleShaderFlush(st);
 			return;
 		}
 		//@ts-ignore
