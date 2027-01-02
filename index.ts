@@ -1,3 +1,4 @@
+import './lib/media/codecs/spark/SparkWasm';
 
 
 console.debug("AwayFL - PlayerGlobal - 0.2.482");

@@ -14,3 +14,6 @@ docs/
 .project
 .DS_Store
 *.iml
+# Codec parity script and samples
+scripts/codecParity.js
+scripts/codecParity/

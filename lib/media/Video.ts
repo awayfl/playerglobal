@@ -43,6 +43,11 @@ export class Video extends DisplayObject {
 							this._updateFrame(p.image);
 					}
 				};
+				// A frame decoded once the lazy WASM decoder is ready is attached here
+				p.onFrame = () => {
+					if (!this._stream)
+						this._updateFrame(p.image);
+				};
 			}
 		} else if (width <= 0 || height <= 0) {
 			width = 320;
@@ -84,6 +89,10 @@ export class Video extends DisplayObject {
 	}
 
 	public dispose(): void {
+		if (this._embedded) {
+			this._embedded.close();
+			this._embedded = null;
+		}
 		this.attachNetStream(null);
 	}
 
