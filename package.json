@@ -44,7 +44,7 @@
   "homepage": "https://github.com/awayfl/playerglobal#readme",
   "peerDependencies": {
     "@awayfl/avm2": "^0.2.0",
-    "@awayfl/swf-loader": "^0.4.0",
+    "@awayfl/swf-loader": "^0.4.143",
     "@awayjs/core": "^0.9.68",
     "@awayjs/graphics": "^0.5.0",
     "@awayjs/materials": "^0.6.0",
@@ -55,7 +55,7 @@
   },
   "devDependencies": {
     "@awayfl/avm2": "^0.2.0",
-    "@awayfl/swf-loader": "^0.4.0",
+    "@awayfl/swf-loader": "^0.4.143",
     "@awayjs/core": "^0.9.68",
     "@awayjs/graphics": "^0.5.0",
     "@awayjs/materials": "^0.6.0",
