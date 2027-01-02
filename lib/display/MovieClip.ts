@@ -108,8 +108,17 @@ export class MovieClip extends Sprite implements IMovieClipAdapter {
 	}
 
 	protected createAdaptee(): AwayDisplayObject {
-		const adaptee = AwayMovieClip.getNewMovieClip(new Timeline(this.sec.player.factory));
+		// A MovieClip created from script has one empty frame in Flash Player
+		const timeline = new Timeline(this.sec.player.factory);
+		timeline.numKeyFrames = 1;
+		timeline.keyframe_durations = new Uint32Array([1]);
+		timeline.frame_recipe = new Uint32Array([0]);
+		timeline.frame_command_indices = new Uint32Array([0]);
+		timeline.init();
+		const adaptee = AwayMovieClip.getNewMovieClip(timeline);
 		adaptee.reset();
+		// Flash Player leaves the playhead of a script-created MovieClip at currentFrame 0
+		(<any> adaptee)._currentFrameIndex = -1;
 		//console.log("createAdaptee AwayMovieClip");
 		//FrameScriptManager.execute_queue();
 		return adaptee;
