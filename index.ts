@@ -1,7 +1,7 @@
 import './lib/media/codecs/spark/SparkWasm';
 
 
-console.debug("AwayFL - PlayerGlobal - 0.2.482");
+console.debug("AwayFL - PlayerGlobal - 0.2.483");
 
 export { Sprite } from './lib/display/Sprite';
 export { MovieClip } from './lib/display/MovieClip';
