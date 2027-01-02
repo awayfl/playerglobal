@@ -95,6 +95,10 @@ import { TextLineMetrics } from './text/TextLineMetrics';
 import { FocusEvent } from './events/FocusEvent';
 import { UncaughtErrorEvents } from './events/UncaughtErrorEvents';
 import { NetConnection } from './net/NetConnection';
+import { NetStream } from './net/NetStream';
+import { Video } from './media/Video';
+import { NetStatusEvent } from './events/NetStatusEvent';
+import { AsyncErrorEvent } from './events/AsyncErrorEvent';
 import { Responder } from './net/Responder';
 
 export class Mouse {}
@@ -142,6 +146,8 @@ export class SecurityDomain extends AXSecurityDomain {
 			ProgressEvent: ProgressEvent,
 			ShaderEvent: ShaderEvent,
 			IOErrorEvent: IOErrorEvent,
+			NetStatusEvent: NetStatusEvent,
+			AsyncErrorEvent: AsyncErrorEvent,
 			TimerEvent:TimerEvent,
 			UncaughtErrorEvents: UncaughtErrorEvents,
 		},
@@ -183,6 +189,7 @@ export class SecurityDomain extends AXSecurityDomain {
 			URLVariables: URLVariables,
 			SharedObject: SharedObject,
 			NetConnection: NetConnection,
+			NetStream: NetStream,
 			Responder: Responder
 		},
 		system: {
@@ -206,7 +213,8 @@ export class SecurityDomain extends AXSecurityDomain {
 			Sound: Sound,
 			SoundChannel: SoundChannel,
 			SoundTransform: SoundTransform,
-			SoundMixer: SoundMixer
+			SoundMixer: SoundMixer,
+			Video: Video
 		},
 		xml: {
 			XMLDocument: XMLDocument,

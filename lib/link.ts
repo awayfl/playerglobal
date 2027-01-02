@@ -148,6 +148,7 @@ import { ID3Info } from './media/ID3Info';
 import { SoundChannel } from './media/SoundChannel';
 import { SoundTransform } from './media/SoundTransform';
 import { SoundMixer } from './media/SoundMixer';
+import { Video } from './media/Video';
 
 import { FileFilter } from './net/FileFilter';
 import { FileReference } from './net/FileReference';
@@ -157,6 +158,7 @@ import { URLLoader } from './net/URLLoader';
 import { URLVariables } from './net/URLVariables';
 import { LocalConnection } from './net/LocalConnection';
 import { NetConnection } from './net/NetConnection';
+import { NetStream } from './net/NetStream';
 import { Responder } from './net/Responder';
 import { Socket } from './net/Socket';
 
@@ -540,7 +542,7 @@ export function initLink() {
 	//M('flash.media.StageVideoAvailability', StageVideoAvailability);
 	//M('flash.media.StageVideoAvailabilityReason', StageVideoAvailabilityReason);
 	//M('flash.media.StageWebView', StageWebView);//AIR
-	//M('flash.media.Video', Video);
+	M('flash.media.Video', Video);
 	//M('flash.media.VideoCodec', VideoCodec);
 	//M('flash.media.VideoStatus', VideoStatus);
 	//M('flash.media.VideoStreamSettings', VideoStreamSettings);
@@ -559,7 +561,7 @@ export function initLink() {
 	//M('flash.net.NetGroupRecieveMode', NetGroupRecieveMode);
 	//M('flash.net.NetGroupReplicationStrategy', NetGroupReplicationStrategy);
 	//M('flash.net.NetMonitor', NetMonitor);
-	//M('flash.net.NetStream', NetStream);
+	M('flash.net.NetStream', NetStream);
 	//M('flash.net.NetStreamAppendBytesAction', NetStreamAppendBytesAction);
 	//M('flash.net.NetStreamInfo', NetStreamInfo);
 	//M('flash.net.NetStreamMulticastInfo', NetStreamMulticastInfo);

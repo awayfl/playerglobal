@@ -32,6 +32,7 @@ import {
 import { SecurityDomain } from '../SecurityDomain';
 import { LoaderInfo } from '../display/LoaderInfo';
 import { IAsset } from '@awayjs/core';
+import { Video } from '../media/Video';
 
 export class FlashSceneGraphFactory extends DefaultSceneGraphFactory implements ISceneGraphFactory {
 	public imageStore: Object = {};
@@ -186,6 +187,19 @@ export class FlashSceneGraphFactory extends DefaultSceneGraphFactory implements 
 		} else if (asset.isAsset(MorphSprite)) {
 			clone = MorphSprite.getNewMorphSprite((<MorphSprite> asset).graphics.clone());
 			clone.mouseEnabled = false;
+		} else if ((<any> asset).videoStream) {
+			const symbol: any = (<any> asset)._symbol;
+			symbol.videoStream = (<any> asset).videoStream;
+			const base: AXClass = (<any> this._sec.flash.media.Video || Video).axClass;
+			let cls: AXClass = symbol.className ?
+				this.appDomain.getClass(Multiname.FromFQNString(symbol.className, NamespaceType.Public)) : null;
+			let c = cls;
+			while (c && c !== base) c = c.superClass;
+			if (!c) cls = base;
+			symbol.symbolClass = cls;
+			const video: any = constructClassFromSymbol(symbol, cls);
+			video.axInitializer();
+			clone = video.adaptee;
 		} else if (asset.isAsset(BitmapImage2D) || asset.isAsset(SceneImage2D)) {
 			clone = Billboard.getNewBillboard(MaterialManager.getMaterialForBitmap());
 			clone.mouseEnabled = false;
